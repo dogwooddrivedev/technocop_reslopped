@@ -1,6 +1,6 @@
-# Technocop-Reslopped
+# Technocop Reslopped
 
-A modular Sega Genesis ROM-hacking project to rework **Technocop (USA)** into a responsive, fair, and genuinely fun game while preserving its gritty 1990 identity.
+Nobody likes Technocop! If you describe it to sometone and show them
 
 > **Note:** No copyrighted ROM files are included in this repository. You must supply your own legally obtained copy of `Technocop (USA).md` (`CRC32: 7459AD06`, 512 KB) to build or patch.
 

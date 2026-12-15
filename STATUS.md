@@ -1,0 +1,63 @@
+# Project Status — Technocop-Reslopped
+
+> **Handoff rule:** Always keep this file current before ending a session or switching milestones so any agent can pick up immediately. See `AGENTS.md` for the Mandatory Task Completion Checklist.
+
+## Current Phase
+**Phase 2: Reverse Engineering & First Patches (On-Foot Controls Mapped)**
+
+## Environment & Tooling
+- **Base ROM:** `Technocop (USA).md` — Verified clean (512 KB, CRC32 `7459AD06`, Checksum `0xCA06` MATCH). **Strictly read-only.**
+- **Emulator (Agent & User Playtest):** MAME `0.289` installed via Homebrew. Agent runs headlessly inside sandbox at ~9x–13x real-time using `/tmp/mame_technocop_*`; user playtests interactively in MAME (keeping local `cfg/`/`nvram/` gitignored).
+- **Verification Harness:** `tools/verify.py` + `tools/mame_verify.lua` — Verified working (checks Genesis checksum, boots past title screen to Stage 1 driving, detects CPU+RAM freezes/hangs, supports `--watch`, `--watch-changes`, `--watch-range`, `--scenario` input scripts, and headless PNG snapshots in `build/verify_snaps/`).
+- **Build/Patch Pipeline:** `tools/build.py` + `tools/rom_lib.py` + `patches/manifest.py` — Verified working (base CRC check, modular patches with expected-byte guards & conflict detection, `m68k-elf-as` code-cave assembler via `assemble_m68k()` / `alloc_asm()` / `write_asm()`, `capstone` disassembly helper, free-space allocator with auto-1MB expansion, automatic Genesis checksum recalculation, RLE-compressed `.ips` generation, and `--verify` flag).
+- **Assembler & Disassembler:** `m68k-elf-binutils` 2.47 (`m68k-elf-as`, `m68k-elf-ld`, `m68k-elf-objcopy`, `m68k-elf-objdump`) + Python `capstone` installed.
+- **Version Control:** Git repo initialized (`.gitignore` excludes `Technocop (USA).md`, `build/`, and interactive MAME `cfg/`/`nvram/`/`snap/`/`sta/`).
+- **Skills Installed:**
+  - `.agents/skills/mame-verify/SKILL.md`
+  - `.agents/skills/rom-patch-build/SKILL.md`
+  - `.agents/skills/commit-and-push/SKILL.md`
+  - *(Planned once proven: `.agents/skills/m68k-re/SKILL.md`)*
+
+## Current Build
+- `build/Technocop-Reslopped.md` — **7 patches applied** (`snappy_hold_duck`, `snappy_shoot`, `no_reload`, `shoot_while_walking`, `realtime_mission_timer`, `unlimited_stamina`, `driving_arrival_polish`), 1 MB expanded (`1,048,576` bytes), checksum `0x9CD7`, CRC32 `0x32F8D17D`, IPS `1,425` bytes. Verified passing via `python3 tools/build.py --verify` plus targeted Stage 1 driving timer MAME RAM watch confirming `1:15` (`$FF1778=1`, `$FF177A=15`, `$FF17B6=14`) ticking down at exact 60-frame (1.000 s) intervals.
+- **Tooling fix:** Updated `assemble_m68k()` in `tools/rom_lib.py` to use a minimal linker script with `SUBALIGN(2)` so 2-byte-aligned 68000 origins (`4k+2`) never get padded with a leading `NOP` by `m68k-elf-ld`.
+
+## Active Backlog (High-Level)
+- [x] Capture initial playtest notes in [docs/DESIGN.md](docs/DESIGN.md).
+- [x] Build MAME headless verification & input-injection harness (`tools/verify.py`, `tools/mame_verify.lua`) and create `.agents/skills/mame-verify/SKILL.md`.
+- [x] Build modular ROM patcher (`tools/build.py`, `tools/rom_lib.py`, `patches/manifest.py`) and create `.agents/skills/rom-patch-build/SKILL.md`.
+- [ ] **NEXT:** Reverse-engineer and map remaining core RAM addresses & 68000 routines in [docs/MEMORY_MAP.md](docs/MEMORY_MAP.md):
+  - [x] Controller input polling (`$000402` / `$A10003` -> `$FF161A`, `$FF161C`, `$FF161E`)
+  - [x] Side-scroller entry (`$FF174C` pull-over flag -> `$028F5E` -> `$0332DA` -> `$033428`)
+  - [x] On-foot crouch/stand state machine & timing (`$02EA20`, `$02EC46`, `$FF251A`/`$FF251C`, 15 FPS / 4 VBlanks per tick, 4 frames / 3 transition frames each way)
+  - [x] Confirm on-foot shooting draw/fire/holster timing (`$02F186`–`$02F5F2`: 3 draw + 2 fire + 3 holster standing; 2–5 draw + 2 fire crouched)
+  - [x] On-foot Magnum ammo & reload system (`$02F052`/`$02F0E0`, `$FF17A0` 10-round mag, `$FF179C` 20-tick lockout, `$033570` countdown, `$02B1EC`/`$032592` HUD ticker, `$00083C` dynamic metasprite loader)
+  - [x] On-foot walk, scroll, dive-roll/jump (`$02EE8C`, `$02B8C6`, `$02ED04`, `$FF2570`, `$FF2576` stamina, `$065272` metasprite Piece 0/1 layout, `$000310` dynamic `$01A4` boot checksum)
+  - [x] Side-scroller & driving mission timers (`$02A4A2` master table for all 11 missions, `$02FA0C`/`$FF264C` on-foot 3× -> 1× real time, `$027BB8`/`$FF17B6` driving 5× real time)
+  - [x] Driving arrival, distance-to-crime, & auto-pullover state machine (`$0256E0`, `$0272FE`, `$029B12`, `$0279F0`/`$FF17C8`, `$029052`/`$FF166A`/`$FF1668`, `$028F5E`/`$FF174C`)
+- [x] Implement & verify first batch of modular patches in `patches/` targeting all baseline playtest notes in [docs/DESIGN.md](docs/DESIGN.md).
+- [ ] Extract proven 68k reverse-engineering workflow into `.agents/skills/m68k-re/SKILL.md`.
+
+## Latest Playtest Feedback
+- **2026-12-14 (Playtest 3 — `driving_arrival_polish`):** User confirmed the 1.33s lead-in, clean `00.0` distance countdown, and snappier auto-brake/pull-over feel way better.
+- **2026-12-14 (Playtest 2 — `no_reload`):** User confirmed unlimited shooting works well; asked to note revisiting reloading later (perhaps as a toggleable option vs. unlimited shooting).
+- **2026-12-13 (Playtest 1 — `snappy_hold_duck` + `snappy_shoot`):** User confirmed both fixes feel good.
+- **2026-12-13 (Vanilla baseline):**
+  - Unclear that you can pull over to enter the initial side-scrolling level.
+  - Duck and stand animations should be instant.
+  - Shooting animation should be instant.
+  - Duck should be hold Down, release to stand.
+  - Side-scroller timer seems fast — questioning whether a timer is needed at all.
+
+## Meta-Review Log
+- **2026-12-13:** Initial workspace structure, `AGENTS.md`, `STATUS.md`, `docs/`, verification harness, modular build pipeline, and first two skills (`mame-verify`, `rom-patch-build`) created and verified. Added Mandatory Task Completion Checklist to `AGENTS.md` and `docs/PROCESS.md`.
+- **2026-12-13 (Setup review):** Installed `m68k-elf-binutils`, added `assemble_m68k()` / `alloc_asm()` / `write_asm()` + `capstone` helper and IPS RLE compression in `tools/rom_lib.py`, added `--watch-changes` / `--watch-range` and CPU+RAM freeze detection in `tools/mame_verify.lua`, ignored interactive MAME `cfg/`/`nvram/`, and initialized git repo.
+- **Next scheduled review:** After our first end-to-end patch + playtest cycle (or after ~3 fixes).
+
+## Next Up (For Incoming Agent)
+1. Get playtest feedback on driving timer durations (`1:15`–`1:45` real time), `shoot_while_walking`, `realtime_mission_timer` (on-foot), and `unlimited_stamina`.
+2. **Future tuning noted:**
+   - Revisit Magnum reloading with animation/SFX as an optional mode vs. unlimited shooting.
+3. **Meta-review due now (7 fixes completed):** Review `AGENTS.md`, `STATUS.md`, `docs/PROCESS.md`, and extract proven 68k RE workflow into `.agents/skills/m68k-re/SKILL.md`.
+4. Optional playtest QoL: add `tools/play.py --stage1` fast-boot MAME launcher if desired.
+5. Remember to complete the **Mandatory Task Completion Checklist** in [AGENTS.md](AGENTS.md) before finishing!

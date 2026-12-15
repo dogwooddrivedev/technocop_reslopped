@@ -1,0 +1,21 @@
+# Base ROM (never commit copyrighted ROMs)
+Technocop (USA).md
+*.md.bak
+*.bin
+*.gen
+
+# Generated builds & patches (only track the distributable .ips patch — never commit full ROMs)
+build/*
+!build/Technocop-Reslopped.ips
+
+# Interactive MAME runtime directories (keep user's local playtest bindings)
+cfg/
+nvram/
+snap/
+sta/
+
+# Python / OS / Temp
+__pycache__/
+*.pyc
+.DS_Store
+tmp/

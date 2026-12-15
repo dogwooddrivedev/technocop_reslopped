@@ -19,7 +19,7 @@
   - *(Planned once proven: `.agents/skills/m68k-re/SKILL.md`)*
 
 ## Current Build
-- `build/Technocop-Reslopped.md` — **7 patches applied** (`snappy_hold_duck`, `snappy_shoot`, `no_reload`, `shoot_while_walking`, `realtime_mission_timer`, `unlimited_stamina`, `driving_arrival_polish`), 1 MB expanded (`1,048,576` bytes), checksum `0x9CD7`, CRC32 `0x32F8D17D`, IPS `1,425` bytes. Verified passing via `python3 tools/build.py --verify` plus targeted Stage 1 driving timer MAME RAM watch confirming `1:15` (`$FF1778=1`, `$FF177A=15`, `$FF17B6=14`) ticking down at exact 60-frame (1.000 s) intervals.
+- `build/Technocop-Reslopped.md` — **8 patches applied** (`snappy_hold_duck`, `snappy_shoot`, `no_reload`, `tighter_scroll_deadzone`, `shoot_while_walking`, `realtime_mission_timer`, `unlimited_stamina`, `driving_arrival_polish`), 1 MB expanded (`1,048,576` bytes), checksum `0x18D4`, CRC32 `0xAF1FBC58`, IPS `1,498` bytes. Verified passing via `python3 tools/build.py --verify`; `tighter_scroll_deadzone` tuned to `145..147` (`$91..$93`, super-tight ~±14 px around true screen center `146`, shared with `shoot_while_walking`, with clean vanilla `$5A` fallback at `c28 == 0` far-left map edge).
 - **Tooling fix:** Updated `assemble_m68k()` in `tools/rom_lib.py` to use a minimal linker script with `SUBALIGN(2)` so 2-byte-aligned 68000 origins (`4k+2`) never get padded with a leading `NOP` by `m68k-elf-ld`.
 
 ## Active Backlog (High-Level)
@@ -39,6 +39,7 @@
 - [ ] Extract proven 68k reverse-engineering workflow into `.agents/skills/m68k-re/SKILL.md`.
 
 ## Latest Playtest Feedback
+- **2026-12-15 (Playtest 4 — `tighter_scroll_deadzone`):** User approved the super-tight centered deadzone (`145..147` / `$91..$93`, ±16 px around true screen center) with the far-left map edge fallback.
 - **2026-12-14 (Playtest 3 — `driving_arrival_polish`):** User confirmed the 1.33s lead-in, clean `00.0` distance countdown, and snappier auto-brake/pull-over feel way better.
 - **2026-12-14 (Playtest 2 — `no_reload`):** User confirmed unlimited shooting works well; asked to note revisiting reloading later (perhaps as a toggleable option vs. unlimited shooting).
 - **2026-12-13 (Playtest 1 — `snappy_hold_duck` + `snappy_shoot`):** User confirmed both fixes feel good.
@@ -58,6 +59,6 @@
 1. Get playtest feedback on driving timer durations (`1:15`–`1:45` real time), `shoot_while_walking`, `realtime_mission_timer` (on-foot), and `unlimited_stamina`.
 2. **Future tuning noted:**
    - Revisit Magnum reloading with animation/SFX as an optional mode vs. unlimited shooting.
-3. **Meta-review due now (7 fixes completed):** Review `AGENTS.md`, `STATUS.md`, `docs/PROCESS.md`, and extract proven 68k RE workflow into `.agents/skills/m68k-re/SKILL.md`.
+3. **Meta-review due now (8 fixes completed):** Review `AGENTS.md`, `STATUS.md`, `docs/PROCESS.md`, and extract proven 68k RE workflow into `.agents/skills/m68k-re/SKILL.md`.
 4. Optional playtest QoL: add `tools/play.py --stage1` fast-boot MAME launcher if desired.
 5. Remember to complete the **Mandatory Task Completion Checklist** in [AGENTS.md](AGENTS.md) before finishing!

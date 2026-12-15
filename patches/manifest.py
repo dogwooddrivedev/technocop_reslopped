@@ -13,6 +13,7 @@ PATCHES: list[tuple[str, bool]] = [
     ("snappy_hold_duck", True),
     ("snappy_shoot", True),
     ("no_reload", True),
+    ("tighter_scroll_deadzone", True),
     ("shoot_while_walking", True),
     ("realtime_mission_timer", True),
     ("unlimited_stamina", True),

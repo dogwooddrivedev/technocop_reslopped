@@ -28,6 +28,8 @@
 | `$FF0002` | long | `vblank_mode_magic` | `[verified]` | `'END_'` (`$454E445F`) -> `$033B46`; `'FFEJ'` (`$4646454A`) -> `$025072` |
 | `$FF000A` | word | `intro_delay_counter` | `[verified]` | Decremented per HV wait in RazorSoft logo delay loop at `$033C7E` (`subq.w #1, $ff000a.l`) |
 | `$FF0022` | word | `player_action_lock` | `[verified]` | Non-zero during locked player actions (dive/roll `$02EDB4`, elevator, death/hurt); blocks walking/crouching/shooting |
+| `$FF0028` | word | `scroll_left_tiles` | `[verified]` | On-foot horizontal scroll column counter (incremented in `$02E796` / decremented in `$02E736`); when `0` alongside `$FF002A` and `$FF25AC`, `$02E6F0` blocks further left scrolling |
+| `$FF002A` | word | `scroll_left_ext` | `[verified]` | Secondary left-scroll guard checked alongside `$FF0028` and `$FF25AC` in `$02E6F0` |
 | `$FF0052` | word | `queued_player_sprite` | `[verified]` | Player `sprite_id` queued by `$030DFE` and rendered at `$0336A0` (`$FF0054` = X, `$FF0056` = Y); vanilla uses low byte `$00..$FF` |
 | `$FF006C` | word | `onfoot_next_vblank` | `[verified]` | On-foot main loop sets `frame_counter + 4` (`$0334DE`) and spins until `$FF0000 >= $FF006C` -> **15 FPS (4 VBlanks/tick)** |
 | `$FF0084` | long | `sprite_ptr_table` | `[verified]` | Pointer to ROM table of 32-bit metasprite descriptors indexed by `sprite_id << 2` (high byte = palette/flags, low 24 bits = descriptor ROM address); read by `$00083C` |
@@ -50,8 +52,8 @@
 | `$FF1734` | word | `mission_num` | `[verified]` | 1-indexed current mission number (`1..11`; initialized to `1` at `$032EBC`, final mission `11` = D.O.A. King Pin checked at `$02FD5A`) |
 | `$FF174C` | word | `driving_pullover_flag` | `[verified]` | Set by `$0290A6` once auto-brake slows `$FF163C < $32`; `$028F5E` runs 30-tick pull-over exit (`$FF1762` `0..$1E`) then jumps to `$0291D0` -> `$0332DA` (on-foot) |
 | `$FF1762` | word | `driving_pullover_timer` | `[verified]` | Counts `0..$1E` (30 ticks) during car pull-over exit sequence |
-| `$FF1764` | word | `player_x` | `[hypothesis]` | On-foot player X coordinate (used by crouch/shoot/walk sprite drawing) |
-| `$FF1766` | word | `player_y` | `[hypothesis]` | On-foot player Y coordinate |
+| `$FF1764` | word | `player_x` | `[verified]` | On-foot player screen X coordinate (`0..319`, initialized to `$64` at `$02AA28`; screen center ≈ `$87` = 135 px; vanilla scroll deadzone thresholds `$5A..$B4` -> locked at `77..192`) |
+| `$FF1766` | word | `player_y` | `[verified]` | On-foot player screen Y coordinate (initialized to `$44` at `$02AA30`) |
 | `$FF1774` | word | `driving_dist_tenths` | `[verified]` | Distance-to-crime tenths digit (`0..9`); cleared to `0` at `$025736`, decremented every `15` Z-units (`$000F0000`) at `$027C28` |
 | `$FF1776` | word | `driving_dist_miles` | `[verified]` | Distance-to-crime whole miles (`floor(total_Z / 150)` at `$02572C`, e.g. `20` on Stage 1); freezes as soon as `$FF17C8 != 0` |
 | `$FF1778` | word | `timer_minutes` | `[verified]` | Shared HUD timer minutes (`0..9`); loaded from `$02A4A2[mission*8 + 4]` (driving, `$0256FA`) or `+ 5` (on-foot, `$02AA68`) |
@@ -83,6 +85,7 @@
 | `$FF2580` | word | `net_active` | `[verified]` | Non-zero while a fired net is active in flight (set at `$02F0D4`, cleared at `$02E462`/`$02E5F2`); blocks firing another net at `$02F0AC` |
 | `$FF258C` | word | `shoot_queued_count` | `[verified]` | Queued shots counter (incremented at `$02F172` on B press, decremented at `$02F544` after each bullet spawns) |
 | `$FF25A2` | word | `onfoot_pad_ud` | `[verified]` | Masked Up/Down bits (`$03`) of `$FF2546` stored by `$0303EA` |
+| `$FF25AC` | word | `scroll_left_override` | `[verified]` | Override flag allowing `$02E6F0` to scroll left even when `$FF0028 == 0` and `$FF002A == 0` |
 | `$FF264C` | word | `onfoot_timer_subtick` | `[verified]` | On-foot timer sub-second divider at `$02FA0C`; vanilla reloads to `4` (`$02FA16`) -> 5 ticks × 4 VBlanks = **20 frames/sec (3× real time, 20s per displayed minute)**. Reloading to `14` (`$000E`) gives exact 60 frames = 1.000s NTSC |
 
 ## ROM Routines & Data Tables (`$000000`–`$07FFFF`)

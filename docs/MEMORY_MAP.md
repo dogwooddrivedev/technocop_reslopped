@@ -31,11 +31,11 @@
 | `$FF0028` | word | `scroll_left_tiles` | `[verified]` | On-foot horizontal scroll column counter (incremented in `$02E796` / decremented in `$02E736`); when `0` alongside `$FF002A` and `$FF25AC`, `$02E6F0` blocks further left scrolling |
 | `$FF002A` | word | `scroll_left_ext` | `[verified]` | Secondary left-scroll guard checked alongside `$FF0028` and `$FF25AC` in `$02E6F0` |
 | `$FF0032` | word | `driving_overlay_timer` | `[verified]` | 48-tile hardware sprite overlay countdown (15 FPS ticks, VRAM `$F120` / tiles `$789..$7B8`). Used by driving (`$028C78`, palette 3) and reused on-foot by `onfoot_start_hint` (`$033412`/`$03356A`, palette 0) |
-| `$FF0046` | word | `psg_sfx_pos` | `[verified]` | Unused low-RAM word repurposed by `animated_reload`'s 60 Hz SN76489 PSG SFX player (`0` = idle; `1..N` = byte offset + 1 into PSG script stream, ticked from VBlank `$00036A`) |
 | `$FF0048` | word | `hurt_knockback_state` | `[verified]` | Unused low-RAM word repurposed by `damage_feedback` (high byte `$FF0048` = remaining knockback ticks; low byte `$FF0049` = push direction `$04` Left / `$08` Right) |
 | `$FF004A` | word | `driving_start_flags` | `[verified]` | Unused low-RAM word repurposed by `driving_start_polish` (`$FF004B` bit 0 = auto-accel to 30 MPH active, bit 1 = 3×16 control hint overlay active) |
 | `$FF004C` | word | `hurt_iframe_timer` | `[verified]` | Unused low-RAM word repurposed by `damage_feedback` (remaining invulnerability & 7.5 Hz sprite-blink ticks at 15 FPS) |
 | `$FF0052` | word | `queued_player_sprite` | `[verified]` | Player `sprite_id` queued by `$030DFE` and rendered at `$0336A0` (`$FF0054` = X, `$FF0056` = Y); vanilla uses low byte `$00..$FF` |
+| `$FF0068` | long | `psg_sfx_ptr` | `[verified]` | Unused low-RAM longword (`$FF0068..$FF006B`) repurposed by the shared 60 Hz SN76489 PSG SFX player (`tools/psg_sfx.py`, ticked from VBlank `$00036A`): `0` = idle, non-zero = ROM pointer to next frame in active PSG script |
 | `$FF006C` | word | `onfoot_next_vblank` | `[verified]` | On-foot main loop sets `frame_counter + 4` (`$0334DE`) and spins until `$FF0000 >= $FF006C` -> **15 FPS (4 VBlanks/tick)** |
 | `$FF0084` | long | `sprite_ptr_table` | `[verified]` | Pointer to ROM table of 32-bit metasprite descriptors indexed by `sprite_id << 2` (high byte = palette/flags, low 24 bits = descriptor ROM address); read by `$00083C` |
 | `$FF0DD2` | word[] | `sprite_vram_cache` | `[verified]` | Dynamic VRAM tile index cache per `sprite_id` (populated on demand by `$0007A8` from `$00083C`) |
@@ -157,7 +157,7 @@
 | `$02F0E0` | `onfoot_magnum_ammo_check` | `[verified]` | Decrements `$FF17A0`; on 0, refills `$FF17A0 = 10`, sets `$FF179C = 20` (`$14`), prints `"RELOADING"` (`$032592`) via `$02B1EC` |
 | `$02F186` | `onfoot_shoot_init` | `[verified]` | Initiates standing (`$02F1FC` R / `$02F316` L) or crouched (`$02F27C` R / `$02F398` L) draw/fire/holster sequence; used by both Magnum and Net Gun |
 | `$02F434` | `onfoot_shoot_draw` | `[verified]` | Draw-weapon animation (`$FF2540` countdown using `$03102C`/`$0310D8` standing, `$031044`/`$0310F0` crouched) |
-| `$02F478` | `onfoot_shoot_fire` | `[verified]` | Fire-weapon animation (`$FF2542`: 2=aim, 1->0=spawn flash/SFX/bullet via `$02F5F4`; `$FF253C` ready-stance cooldown) |
+| `$02F478` | `onfoot_shoot_fire` | `[verified]` | Fire-weapon animation (`$FF2542`: 2=aim, 1->0=draws muzzle flash `$20/$21` at `$02F4EA..$02F500` & plays SFX `#$12` at `$02F506..$02F50A` unconditionally in vanilla even for Net Gun, then calls `$02F5F4`; `$FF253C` ready-stance cooldown) |
 | `$02F562` | `onfoot_shoot_holster` | `[verified]` | Holster-weapon animation (`$FF2544`); crouched shot exit at `$02F58A` sets `$FF251A = 4` and vanilla `$02F59E` does `ori.w #2, d0` before `bra $02EAD0` |
 | `$02F5F4` | `onfoot_spawn_projectile` | `[verified]` | Allocates slot in `$FF2894`/`$FF2654` and spawns Magnum bullet (`$FF257E == 0`) or Net Gun snare (`$FF257E != 0`, checks `$FF179E > 0`) |
 | `$02F89E` | `player_death_timer_tick` | `[verified]` | Called every tick via `$02F762` -> `$02F820`. Decrements `$FF254E`/`$FF2550`/`$FF2552` while dying, or immediately clears `$FF254E` & `$FF2550` at `$02F90E` whenever `$FF2552 == 0` (non-lethal hit) |

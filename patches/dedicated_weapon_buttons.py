@@ -25,21 +25,66 @@ What this patch changes:
      (`REMOVE_NET_LOCKOUT = True`) while keeping `$FF2580` (1 net in flight) and
      `$FF179E` (5-shot ammo limit) intact, so you can follow up a net immediately
      with the Magnum.
+  4. Hooks `$02F4EA..$02F50F` in `onfoot_shoot_fire`:
+     - When firing Magnum (`$FF257E == 0`), draws the muzzle flash (`$030DDA`) and
+       plays gunshot SFX `#$12` (`$02A960`) as usual.
+     - When firing Net Gun (`$FF257E != 0`), skips the muzzle flash and gunshot SFX
+       and triggers a custom 60 Hz SN76489 PSG `"THWIP!"` launcher sound via
+       `tools/psg_sfx.py`.
 
-Cross-references: docs/MEMORY_MAP.md ($02EA94, $02F052, $02F5F4, $02FBFE,
-$FF161A, $FF179C, $FF179E, $FF2542, $FF257E, $FF2580).
+Cross-references: docs/MEMORY_MAP.md ($02EA94, $02F052, $02F478, $02F5F4, $02FBFE,
+$FF0068, $FF161A, $FF179C, $FF179E, $FF2542, $FF257E, $FF2580).
 """
 
+from tools.psg_sfx import (
+    RAM_PSG_SFX_PTR,
+    encode_psg_script,
+    ensure_psg_player,
+    psg_noise,
+    psg_tone,
+    psg_vol,
+)
 from tools.rom_lib import RomImage
 
 NAME = "Dedicated Weapon Buttons (B=Magnum, C=Net)"
 DESCRIPTION = (
     "Maps B directly to Magnum and C directly to Net/Snare Gun on-foot (no toggle), "
-    "and removes the 2s post-net reload lockout while keeping the 1-net-in-flight guard."
+    "removes the 2s post-net reload lockout, and gives the Net Gun a distinct PSG "
+    "\"THWIP!\" SFX with no Magnum muzzle flash."
 )
 
-# Tunable constant: set False to keep vanilla's 2.0s post-net reload lockout
-REMOVE_NET_LOCKOUT = True
+# Tunable constants
+REMOVE_NET_LOCKOUT = True   # Set False to keep vanilla's 2.0s post-net reload lockout
+NET_SFX_ATTEN_OFFSET = 7    # +7 steps = -14 dB (20% of max, matches animated_reload)
+
+
+def _build_psg_thwip_script() -> bytes:
+    """
+    Build a 60 Hz SN76489 PSG byte stream for a crisp pneumatic "THWIP!" net launch:
+      - Frame 0 (17 ms): "TH-" low-mid pneumatic pop (Ch0 ~400 Hz) + air burst (Ch3).
+      - Frames 1..4 (67 ms): "-WI-" fast upward whip sweep (Ch0 590 -> 2540 Hz,
+        Ch3 white noise 1.9 -> 8.0 kHz).
+      - Frames 5..9 (83 ms): "-P!" bright airy snap and tight decay.
+    """
+    v = lambda ch, atten: psg_vol(ch, atten, NET_SFX_ATTEN_OFFSET)
+    frames: list[list[int]] = [
+        # Frame 0: "TH-" pneumatic pop + mute Ch1/Ch2 tone
+        v(1, 15) + v(2, 15) + psg_noise(True, 3) + psg_tone(2, 90) + v(3, 2)
+        + psg_tone(0, 280) + v(0, 3),
+        # Frames 1..4: "-WI-" rapid upward whip-zip sweep
+        psg_tone(2, 58) + v(3, 0) + psg_tone(0, 190) + v(0, 1),
+        psg_tone(2, 34) + v(3, 0) + psg_tone(0, 120) + v(0, 0),
+        psg_tone(2, 20) + v(3, 1) + psg_tone(0, 72) + v(0, 1),
+        psg_tone(2, 14) + v(3, 2) + psg_tone(0, 44) + v(0, 4),
+        # Frames 5..6: "-P!" crisp high snap
+        psg_tone(2, 12) + v(3, 4) + v(0, 15),
+        psg_tone(2, 18) + v(3, 7),
+        # Frames 7..9: tight airy tail
+        psg_tone(2, 24) + v(3, 10),
+        psg_tone(2, 32) + v(3, 12),
+        psg_tone(2, 42) + v(3, 14),
+    ]
+    return encode_psg_script(frames)
 
 
 def apply(rom: RomImage) -> None:
@@ -99,3 +144,42 @@ def apply(rom: RomImage) -> None:
             0x02F0D4,
             expected=bytes.fromhex("33FC001E00FF179C4DF9000325924EB90002B1EC"),
         )
+
+    # 4. Suppress Magnum muzzle flash & gunshot SFX on Net Gun shots; play PSG "THWIP!" instead
+    ensure_psg_player(rom)
+    thwip_script = _build_psg_thwip_script()
+    thwip_script_addr = rom.alloc(len(thwip_script), align=2)
+    rom.write_bytes(thwip_script_addr, thwip_script)
+
+    cave_fire_fx = rom.alloc_asm(f"""
+        tst.w   0x00FF257E.l
+        bne.b   .net_thwip
+
+        /* Magnum: vanilla muzzle flash ($030DDA) + gunshot SFX #$12 ($02A960) */
+        movea.l 0x00FF2584.l, a0
+        add.w   (a0), d1
+        add.w   2(a0), d2
+        move.w  #0x0020, d0
+        add.w   0x00FF2582.l, d0
+        jsr     0x00030DDA.l
+        move.w  #0x0012, d0
+        jsr     0x0002A960.l
+        jmp     0x0002F510.l
+
+    .net_thwip:
+        /* Net Gun: no muzzle flash, no gunshot SFX — play custom PSG "THWIP!" */
+        move.l  #0x{thwip_script_addr:08X}, 0x{RAM_PSG_SFX_PTR:08X}.l
+        jmp     0x0002F510.l
+    """)
+    rom.patch_jmp(
+        0x02F4EA,
+        cave_fire_fx,
+        expected=bytes.fromhex("207900FF2584"),
+    )
+    rom.nop_range(
+        0x02F4F0,
+        0x02F510,
+        expected=bytes.fromhex(
+            "D250D4680002303C0020D07900FF25824EB900030DDA303C00124EB90002A960"
+        ),
+    )

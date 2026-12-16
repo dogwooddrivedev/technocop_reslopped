@@ -19,8 +19,8 @@
   - *(Planned once proven: `.agents/skills/m68k-re/SKILL.md`)*
 
 ## Current Build
-- `build/Technocop-Reslopped.md` — **13 patches applied** (`snappy_hold_duck`, `snappy_shoot`, `tighter_scroll_deadzone`, `shoot_while_walking`, `animated_reload`, `realtime_mission_timer`, `unlimited_stamina`, `driving_arrival_polish`, `driving_start_polish`, `dedicated_weapon_buttons`, `onfoot_start_hint`, `duck_under_throws`, `damage_feedback`; `no_reload` preserved as an instant quick-switch via `python3 tools/build.py --reload-mode unlimited` or `patches/manifest.py`), 1 MB expanded (`1,048,576` bytes), checksum `0x72FA`, CRC32 `0x2EA3C3CC`, IPS `3,660` bytes. Verified passing via `python3 tools/build.py --verify` (`animated_reload` feet locked to `player_y + 47` + custom 60 Hz SN76489 PSG `"CHK-CHIK!"` reload SFX on unused `$C00011`, tuned to `PSG_ATTEN_OFFSET = 7` / -14 dB / 20% of max).
-- **Tooling fix:** Updated `assemble_m68k()` in `tools/rom_lib.py` to use a minimal linker script with `SUBALIGN(2)` so 2-byte-aligned 68000 origins (`4k+2`) never get padded with a leading `NOP` by `m68k-elf-ld`.
+- `build/Technocop-Reslopped.md` — **13 patches applied** (`snappy_hold_duck`, `snappy_shoot`, `tighter_scroll_deadzone`, `shoot_while_walking`, `animated_reload`, `realtime_mission_timer`, `unlimited_stamina`, `driving_arrival_polish`, `driving_start_polish`, `dedicated_weapon_buttons`, `onfoot_start_hint`, `duck_under_throws`, `damage_feedback`; `no_reload` preserved as an instant quick-switch via `python3 tools/build.py --reload-mode unlimited` or `patches/manifest.py`), 1 MB expanded (`1,048,576` bytes), checksum `0x601A`, CRC32 `0x139C52E0`, IPS `3,817` bytes. Verified passing via `python3 tools/build.py --verify` (`dedicated_weapon_buttons` now suppresses vanilla's Magnum muzzle flash & gunshot SFX `#$12` on Net Gun shots and plays a custom 60 Hz SN76489 PSG `"THWIP!"` via shared `tools/psg_sfx.py` at `$FF0068`).
+- **Tooling fix:** Extracted shared pointer-based 60 Hz PSG SFX player into `tools/psg_sfx.py` (used by `animated_reload` and `dedicated_weapon_buttons`); added `-keyboardprovider none -mouseprovider none -joystickprovider none` to `tools/verify.py` so headless MAME ignores host input events.
 
 ## Active Backlog (High-Level)
 - [x] Capture initial playtest notes in [docs/DESIGN.md](docs/DESIGN.md).
@@ -40,6 +40,7 @@
 - [ ] Extract proven 68k reverse-engineering workflow into `.agents/skills/m68k-re/SKILL.md`.
 
 ## Latest Playtest Feedback
+- **2026-12-16 (Playtest 8 — `dedicated_weapon_buttons` Net SFX):** User noticed pressing C played the Magnum gunshot SFX (vanilla `$02F4EA..$02F50A` reused muzzle flash + SFX `#$12` for both weapons) and requested no muzzle flash + a `"THWIP!"` SFX. Implemented & verified in MAME.
 - **2026-12-16 (Playtest 7 — `animated_reload`):** User approved the 0.67s animated reload (feet locked to ground, run/duck support) and custom 60 Hz SN76489 PSG `"CHK-CHIK!"` SFX tuned to 20% volume (`PSG_ATTEN_OFFSET = 7`, -14 dB); `no_reload` kept as instant quick-switch (`--reload-mode unlimited`).
 - **2026-12-16 (Playtest 6 — `duck_under_throws` + `damage_feedback`):** User approved both fixes overall and requested reducing knockback to `10` px (tuned to `2 × 5` px).
 - **2026-12-15 (Playtest 5 — `driving_start_polish`):** User approved the 30 MPH auto-accel + 3-line control hint overlay (`UP TO ACCELERATE / DOWN TO BRAKE / B TO FIRE CANNON`) and requested dedicated on-foot weapon buttons (B = Magnum, C = Net Gun).

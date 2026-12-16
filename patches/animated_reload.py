@@ -32,6 +32,14 @@ $FF179C, $FF17A0, $FF251A, $FF253C, $FF2542, $FF254C).
 
 import struct
 
+from tools.psg_sfx import (
+    RAM_PSG_SFX_PTR,
+    encode_psg_script,
+    ensure_psg_player,
+    psg_noise,
+    psg_tone,
+    psg_vol,
+)
 from tools.rom_lib import RomImage
 
 NAME = "Animated Magnum Reload"
@@ -48,27 +56,8 @@ PSG_ATTEN_OFFSET = 7       # +7 steps = -14 dB (20.0% of max)
 RELOAD_SFX_INSERT = 0x1D   # Fallback Z80 SFX (when USE_CUSTOM_PSG_SFX is False)
 RELOAD_SFX_RACK = 0x1E     # Fallback Z80 SFX (when USE_CUSTOM_PSG_SFX is False)
 
-# Unused low-RAM word (verified 0 references in base ROM and other patches)
-# Stores byte offset + 1 into the 60 Hz PSG SFX byte stream (0 = idle).
-RAM_PSG_SFX_POS = 0x00FF0046
-
-
-def _psg_tone(ch: int, period: int) -> list[int]:
-    """Encode a 10-bit SN76489 tone period write for channel 0..2."""
-    period = max(1, min(0x3FF, period))
-    return [0x80 | (ch << 5) | (period & 0x0F), (period >> 4) & 0x3F]
-
-
 def _psg_vol(ch: int, atten: int) -> list[int]:
-    """Encode a 4-bit SN76489 attenuation write (0 = loudest, 15 = silent) for ch 0..3."""
-    if atten < 15:
-        atten = min(15, max(0, atten + PSG_ATTEN_OFFSET))
-    return [0x90 | (ch << 5) | (atten & 0x0F)]
-
-
-def _psg_noise(white: bool = True, rate: int = 3) -> list[int]:
-    """Encode SN76489 noise control (white=True, rate=0..2 fixed or 3=Ch2-clocked)."""
-    return [0xE0 | (0x04 if white else 0x00) | (rate & 0x03)]
+    return psg_vol(ch, atten, PSG_ATTEN_OFFSET)
 
 
 def _build_psg_reload_script() -> bytes:
@@ -84,11 +73,11 @@ def _build_psg_reload_script() -> bytes:
     """
     frames: list[list[int]] = [
         # --- Hit 1: "CHK" (mag seat / slide pull) ---
-        _psg_vol(2, 15) + _psg_noise(True, 3) + _psg_tone(2, 28) + _psg_vol(3, 1)
-        + _psg_tone(0, 52) + _psg_vol(0, 4),
-        _psg_tone(2, 38) + _psg_vol(3, 3) + _psg_tone(0, 70) + _psg_vol(0, 8),
-        _psg_tone(2, 48) + _psg_vol(3, 6) + _psg_vol(0, 15),
-        _psg_tone(2, 56) + _psg_vol(3, 10),
+        _psg_vol(1, 15) + _psg_vol(2, 15) + psg_noise(True, 3) + psg_tone(2, 28) + _psg_vol(3, 1)
+        + psg_tone(0, 52) + _psg_vol(0, 4),
+        psg_tone(2, 38) + _psg_vol(3, 3) + psg_tone(0, 70) + _psg_vol(0, 8),
+        psg_tone(2, 48) + _psg_vol(3, 6) + _psg_vol(0, 15),
+        psg_tone(2, 56) + _psg_vol(3, 10),
         _psg_vol(3, 13),
         # --- Crisp mechanical gap ---
         _psg_vol(3, 15) + _psg_vol(0, 15),
@@ -96,21 +85,16 @@ def _build_psg_reload_script() -> bytes:
         [],
         [],
         # --- Hit 2: "CHIK!" (slide snap forward / lock) ---
-        _psg_noise(True, 3) + _psg_tone(2, 18) + _psg_vol(3, 0)
-        + _psg_tone(0, 32) + _psg_vol(0, 3),
-        _psg_tone(2, 13) + _psg_vol(3, 1) + _psg_tone(0, 26) + _psg_vol(0, 6),
-        _psg_tone(2, 20) + _psg_vol(3, 4) + _psg_tone(0, 40) + _psg_vol(0, 10),
-        _psg_tone(2, 28) + _psg_vol(3, 7) + _psg_vol(0, 15),
-        _psg_tone(2, 36) + _psg_vol(3, 10),
+        psg_noise(True, 3) + psg_tone(2, 18) + _psg_vol(3, 0)
+        + psg_tone(0, 32) + _psg_vol(0, 3),
+        psg_tone(2, 13) + _psg_vol(3, 1) + psg_tone(0, 26) + _psg_vol(0, 6),
+        psg_tone(2, 20) + _psg_vol(3, 4) + psg_tone(0, 40) + _psg_vol(0, 10),
+        psg_tone(2, 28) + _psg_vol(3, 7) + _psg_vol(0, 15),
+        psg_tone(2, 36) + _psg_vol(3, 10),
         _psg_vol(3, 12),
         _psg_vol(3, 14),
     ]
-    out = bytearray()
-    for fr in frames:
-        out.append(len(fr))
-        out.extend(fr)
-    out.append(0xFF)  # End of SFX
-    return bytes(out)
+    return encode_psg_script(frames)
 
 # 10-frame reload animation tables indexed by ($FF179C - 1) = 0..9
 # (countdown runs 10 -> 1, so index 9 is the FIRST frame and index 0 is the LAST frame).
@@ -241,57 +225,16 @@ def apply(rom: RomImage) -> None:
 
     # 3. Optional 60 Hz SN76489 PSG SFX player hooked into VBlank ($00036A)
     if USE_CUSTOM_PSG_SFX:
+        ensure_psg_player(rom)
         psg_script = _build_psg_reload_script()
         psg_script_addr = rom.alloc(len(psg_script), align=2)
         rom.write_bytes(psg_script_addr, psg_script)
 
-        psg_vblank_hook = rom.alloc_asm(f"""
-            addq.w  #1, 0x00FF0000.l
-            tst.w   0x{RAM_PSG_SFX_POS:08X}.l
-            beq.b   .psg_ret
-
-            movem.l d0-d1/a0-a1, -(a7)
-            move.w  0x{RAM_PSG_SFX_POS:08X}.l, d0
-            subq.w  #1, d0
-            lea     0x{psg_script_addr:08X}.l, a0
-            adda.w  d0, a0
-            lea     0x00C00011.l, a1
-            moveq   #0, d1
-            move.b  (a0)+, d1
-            cmpi.b  #0xFF, d1
-            beq.b   .psg_end
-            addq.w  #1, d0
-            add.w   d1, d0
-            bra.b   .psg_loop_chk
-        .psg_loop:
-            move.b  (a0)+, (a1)
-        .psg_loop_chk:
-            dbra    d1, .psg_loop
-            addq.w  #1, d0
-            move.w  d0, 0x{RAM_PSG_SFX_POS:08X}.l
-            movem.l (a7)+, d0-d1/a0-a1
-            rts
-
-        .psg_end:
-            move.b  #0x9F, (a1)
-            move.b  #0xBF, (a1)
-            move.b  #0xDF, (a1)
-            move.b  #0xFF, (a1)
-            clr.w   0x{RAM_PSG_SFX_POS:08X}.l
-            movem.l (a7)+, d0-d1/a0-a1
-        .psg_ret:
-            rts
-        """)
-        rom.patch_jsr(
-            0x00036A,
-            psg_vblank_hook,
-            expected=bytes.fromhex("527900FF0000"),
-        )
         sfx_trigger_asm = f"""
         move.w  0x00FF179C.l, d0
         cmpi.w  #6, d0
         bne.b   .done
-        move.w  #1, 0x{RAM_PSG_SFX_POS:08X}.l
+        move.l  #0x{psg_script_addr:08X}, 0x{RAM_PSG_SFX_PTR:08X}.l
         """
     else:
         sfx_trigger_asm = f"""

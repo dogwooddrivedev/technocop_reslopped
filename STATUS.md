@@ -19,7 +19,7 @@
   - *(Planned once proven: `.agents/skills/m68k-re/SKILL.md`)*
 
 ## Current Build
-- `build/Technocop-Reslopped.md` — **8 patches applied** (`snappy_hold_duck`, `snappy_shoot`, `no_reload`, `tighter_scroll_deadzone`, `shoot_while_walking`, `realtime_mission_timer`, `unlimited_stamina`, `driving_arrival_polish`), 1 MB expanded (`1,048,576` bytes), checksum `0x18D4`, CRC32 `0xAF1FBC58`, IPS `1,498` bytes. Verified passing via `python3 tools/build.py --verify`; `tighter_scroll_deadzone` tuned to `145..147` (`$91..$93`, super-tight ~±14 px around true screen center `146`, shared with `shoot_while_walking`, with clean vanilla `$5A` fallback at `c28 == 0` far-left map edge).
+- `build/Technocop-Reslopped.md` — **13 patches applied** (`snappy_hold_duck`, `snappy_shoot`, `no_reload`, `tighter_scroll_deadzone`, `shoot_while_walking`, `realtime_mission_timer`, `unlimited_stamina`, `driving_arrival_polish`, `driving_start_polish`, `dedicated_weapon_buttons`, `onfoot_start_hint`, `duck_under_throws`, `damage_feedback`), 1 MB expanded (`1,048,576` bytes), checksum `0xCEA2`, CRC32 `0x2BE5D7D2`, IPS `2,690` bytes. Verified passing via `python3 tools/build.py --verify`; `damage_feedback` knockback tuned to `10` px (`2 × 5` px).
 - **Tooling fix:** Updated `assemble_m68k()` in `tools/rom_lib.py` to use a minimal linker script with `SUBALIGN(2)` so 2-byte-aligned 68000 origins (`4k+2`) never get padded with a leading `NOP` by `m68k-elf-ld`.
 
 ## Active Backlog (High-Level)
@@ -35,10 +35,13 @@
   - [x] On-foot walk, scroll, dive-roll/jump (`$02EE8C`, `$02B8C6`, `$02ED04`, `$FF2570`, `$FF2576` stamina, `$065272` metasprite Piece 0/1 layout, `$000310` dynamic `$01A4` boot checksum)
   - [x] Side-scroller & driving mission timers (`$02A4A2` master table for all 11 missions, `$02FA0C`/`$FF264C` on-foot 3× -> 1× real time, `$027BB8`/`$FF17B6` driving 5× real time)
   - [x] Driving arrival, distance-to-crime, & auto-pullover state machine (`$0256E0`, `$0272FE`, `$029B12`, `$0279F0`/`$FF17C8`, `$029052`/`$FF166A`/`$FF1668`, `$028F5E`/`$FF174C`)
+  - [x] On-foot player damage, death collapse, and enemy projectile/throw collision (`$02F972`/`$FF25AE`, `$02F89E`/`$FF254E`/`$FF2550`/`$FF2552`, `$02DEBA`/`$02E070`/`$FF290C`, `$02D084`)
 - [x] Implement & verify first batch of modular patches in `patches/` targeting all baseline playtest notes in [docs/DESIGN.md](docs/DESIGN.md).
 - [ ] Extract proven 68k reverse-engineering workflow into `.agents/skills/m68k-re/SKILL.md`.
 
 ## Latest Playtest Feedback
+- **2026-12-16 (Playtest 6 — `duck_under_throws` + `damage_feedback`):** User approved both fixes overall and requested reducing knockback to `10` px (tuned to `2 × 5` px).
+- **2026-12-15 (Playtest 5 — `driving_start_polish`):** User approved the 30 MPH auto-accel + 3-line control hint overlay (`UP TO ACCELERATE / DOWN TO BRAKE / B TO FIRE CANNON`) and requested dedicated on-foot weapon buttons (B = Magnum, C = Net Gun).
 - **2026-12-15 (Playtest 4 — `tighter_scroll_deadzone`):** User approved the super-tight centered deadzone (`145..147` / `$91..$93`, ±16 px around true screen center) with the far-left map edge fallback.
 - **2026-12-14 (Playtest 3 — `driving_arrival_polish`):** User confirmed the 1.33s lead-in, clean `00.0` distance countdown, and snappier auto-brake/pull-over feel way better.
 - **2026-12-14 (Playtest 2 — `no_reload`):** User confirmed unlimited shooting works well; asked to note revisiting reloading later (perhaps as a toggleable option vs. unlimited shooting).
@@ -56,9 +59,9 @@
 - **Next scheduled review:** After our first end-to-end patch + playtest cycle (or after ~3 fixes).
 
 ## Next Up (For Incoming Agent)
-1. Get playtest feedback on driving timer durations (`1:15`–`1:45` real time), `shoot_while_walking`, `realtime_mission_timer` (on-foot), and `unlimited_stamina`.
+1. Get playtest feedback on `damage_feedback` (hurt SFX, 7.5 Hz sprite blink, 0.80s i-frames, 18 px knockback), `duck_under_throws` (flat non-explosive throws + crouched ready-stance hurtbox), `onfoot_start_hint`, `dedicated_weapon_buttons`, driving timer durations (`1:15`–`1:45` real time), `shoot_while_walking`, `realtime_mission_timer` (on-foot), and `unlimited_stamina`.
 2. **Future tuning noted:**
    - Revisit Magnum reloading with animation/SFX as an optional mode vs. unlimited shooting.
-3. **Meta-review due now (8 fixes completed):** Review `AGENTS.md`, `STATUS.md`, `docs/PROCESS.md`, and extract proven 68k RE workflow into `.agents/skills/m68k-re/SKILL.md`.
+3. **Meta-review due now (13 fixes completed):** Review `AGENTS.md`, `STATUS.md`, `docs/PROCESS.md`, and extract proven 68k RE workflow into `.agents/skills/m68k-re/SKILL.md`.
 4. Optional playtest QoL: add `tools/play.py --stage1` fast-boot MAME launcher if desired.
 5. Remember to complete the **Mandatory Task Completion Checklist** in [AGENTS.md](AGENTS.md) before finishing!

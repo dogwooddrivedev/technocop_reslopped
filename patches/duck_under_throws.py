@@ -1,0 +1,65 @@
+"""
+patches/duck_under_throws.py — Make non-explosive thrown objects reliably duckable.
+
+Vanilla behavior:
+  1. In `enemy_spawn_projectile` ($02DEBA), after clearing `+$12(a1)` (dy) and `+$14(a1)`
+     (accumulated Y drop), lines $02DF28-$02DF3B test bit 3 of the RNG (`$FF261A & $08`).
+     On ~50% of throws, it sets `+$12(a1) = 1`, making the thrown object drift downward
+     by 1 px every 2 ticks.
+  2. In `enemy_projectiles_update` ($02E070), the crouch-dodge check at $02E1C2 is
+     `cmpi.w #$2, $14(a1); bge $02E190`. Once a drifting throw drops just 2 pixels
+     (after 4 ticks / ~0.27s of flight), ducking is completely ignored and the player
+     takes full standing damage.
+  3. Both $02E17C (thrown objects) and $02D09A (enemy gunshots) require `$FF2542 != 0`
+     to recognize crouch-shooting (`$FF253E != 0`), so during crouched ready-stance
+     (after a Down+Fire shot from standing, when `$FF251A == 0` and `$FF2542 == 0`),
+     the player is treated as standing even though they are visually crouched.
+
+Patched behavior:
+  1. NOPs the 50% RNG downward-drift assignment at $02DF28-$02DF3B so non-explosive
+     thrown objects (`+$1E == 0`) always fly flat and pass cleanly over a ducking player.
+     (Lobbed grenades, type 3 / `+$1E == 1`, still arc and explode normally.)
+  2. NOPs the `$FF2542 == 0` guard in both $02E17C-$02E185 (thrown objects) and
+     $02D09A-$02D0A3 (enemy gunshots) so crouched ready-stance (`$FF253E != 0`)
+     consistently counts as crouched.
+
+Cross-references: docs/MEMORY_MAP.md ($02D084, $02DEBA, $02E070, $FF251A, $FF253E, $FF261A).
+"""
+
+from tools.rom_lib import RomImage
+
+NAME = "Duck Under Thrown Objects"
+DESCRIPTION = "Removes random downward drift on thrown objects and fixes crouched ready-stance hurtbox so ducking reliably dodges throws."
+
+
+def apply(rom: RomImage) -> None:
+    # 1. Remove 50% RNG downward drift (`+$12(a1) = 1`) at $02DF28..$02DF3B
+    rom.nop_range(
+        0x02DF28,
+        0x02DF3C,
+        expected=bytes.fromhex(
+            "3E3900FF261A"  # move.w $ff261a.l, d7
+            "02470008"      # andi.w #$8, d7
+            "67000008"      # beq.w  $2df3c
+            "337C00010012"  # move.w #$1, $12(a1)
+        ),
+    )
+
+    # 2. Treat crouched ready-stance ($FF253E != 0, $FF2540 == 0) as crouched for
+    #    both thrown objects ($02E17C..$02E185) and enemy gunshots ($02D09A..$02D0A3)
+    rom.nop_range(
+        0x02E17C,
+        0x02E186,
+        expected=bytes.fromhex(
+            "4A7900FF2542"  # tst.w  $ff2542.l
+            "6700000C"      # beq.w  $2e190
+        ),
+    )
+    rom.nop_range(
+        0x02D09A,
+        0x02D0A4,
+        expected=bytes.fromhex(
+            "4A7900FF2542"  # tst.w  $ff2542.l
+            "6700000C"      # beq.w  $2d0ae
+        ),
+    )

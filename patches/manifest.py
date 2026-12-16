@@ -18,4 +18,9 @@ PATCHES: list[tuple[str, bool]] = [
     ("realtime_mission_timer", True),
     ("unlimited_stamina", True),
     ("driving_arrival_polish", True),
+    ("driving_start_polish", True),
+    ("dedicated_weapon_buttons", True),
+    ("onfoot_start_hint", True),
+    ("duck_under_throws", True),
+    ("damage_feedback", True),
 ]

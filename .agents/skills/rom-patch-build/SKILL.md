@@ -58,7 +58,7 @@ PATCHES: list[tuple[str, bool]] = [
 - `rom.write_bytes(addr, payload, expected=None)` — writes raw bytes; verifies `expected` bytes first if supplied.
 - `rom.write_u8(addr, val, expected=None)` / `write_u16(...)` / `write_u32(...)` — big-endian (68000 native).
 - `rom.nop_range(start, end, expected=None)` — fills `[start, end)` with 68000 `NOP` (`0x4E71`).
-- `rom.alloc(size, align=2)` — allocates free ROM space starting at `$07FE4C` (436 trailing `0xFF` bytes) and automatically expands the ROM to 1 MB (`$0FFFFF`, updating header ROM end at `$01A4`) if needed. *(Note: verify whether `$000200` boot code checks a hardcoded ROM end before relying on 1 MB expansion.)*
+- `rom.alloc(size, align=2)` — allocates free ROM space starting at `$07FE4C` (436 trailing `0xFF` bytes) and automatically expands the ROM to 1 MB (`$0FFFFF`, updating header ROM end at `$01A4`) if needed. *(Verified safe: `$000310` boot checksum dynamically reads `$01A4`.)*
 - `rom.patch_jsr(addr, target, expected=None)` / `rom.patch_jmp(addr, target, expected=None)` — writes 6-byte `JSR/JMP abs.l`.
 - **Conflict detection:** `RomImage` automatically raises `ValueError` if two different patches write to the same ROM offset.
 - **IPS RLE compression:** `build_ips()` automatically emits IPS RLE records for repeated runs (so 1 MB ROM expansion keeps `.ips` files small).

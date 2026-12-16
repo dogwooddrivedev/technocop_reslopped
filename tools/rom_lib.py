@@ -112,7 +112,6 @@ class RomImage:
         self.free_cursor = FREE_SPACE_START
         self._current_patch = "<init>"
         self._owners: dict[int, str] = {}
-        self.applied_patches: list[dict] = []
 
     def set_current_patch(self, name: str) -> None:
         self._current_patch = name
@@ -151,16 +150,22 @@ class RomImage:
         self.data[addr:addr + len(payload)] = payload
 
     def write_u8(self, addr: int, val: int, expected: int | None = None) -> None:
+        if not (0 <= val <= 0xFF):
+            raise ValueError(f"[{self._current_patch}] write_u8 out of range (0..0xFF): {val}")
         exp = bytes([expected]) if expected is not None else None
-        self.write_bytes(addr, bytes([val & 0xFF]), expected=exp)
+        self.write_bytes(addr, bytes([val]), expected=exp)
 
     def write_u16(self, addr: int, val: int, expected: int | None = None) -> None:
+        if not (0 <= val <= 0xFFFF):
+            raise ValueError(f"[{self._current_patch}] write_u16 out of range (0..0xFFFF): {val}")
         exp = struct.pack(">H", expected) if expected is not None else None
-        self.write_bytes(addr, struct.pack(">H", val & 0xFFFF), expected=exp)
+        self.write_bytes(addr, struct.pack(">H", val), expected=exp)
 
     def write_u32(self, addr: int, val: int, expected: int | None = None) -> None:
+        if not (0 <= val <= 0xFFFFFFFF):
+            raise ValueError(f"[{self._current_patch}] write_u32 out of range (0..0xFFFFFFFF): {val}")
         exp = struct.pack(">I", expected) if expected is not None else None
-        self.write_bytes(addr, struct.pack(">I", val & 0xFFFFFFFF), expected=exp)
+        self.write_bytes(addr, struct.pack(">I", val), expected=exp)
 
     def write_asm(self, addr: int, source: str, expected: bytes | None = None, max_len: int | None = None) -> bytes:
         """Assemble 68000 code at `addr` and write it into the ROM."""

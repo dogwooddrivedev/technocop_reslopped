@@ -33,7 +33,7 @@ What this patch changes:
        `tools/psg_sfx.py`.
 
 Cross-references: docs/MEMORY_MAP.md ($02EA94, $02F052, $02F478, $02F5F4, $02FBFE,
-$FF0068, $FF161A, $FF179C, $FF179E, $FF2542, $FF257E, $FF2580).
+$FF161A, $FF179C, $FF179E, $FF2542, $FF257E, $FF2580, $FF2640).
 """
 
 from tools.psg_sfx import (
@@ -115,6 +115,10 @@ def apply(rom: RomImage) -> None:
 
     .want_net:
         tst.w   0x00FF2542.l
+        bne.s   .ignore
+        tst.w   0x00FF251A.l
+        bne.s   .ignore
+        tst.w   0x00FF179C.l
         bne.s   .ignore
         tst.w   0x00FF2580.l
         bne.s   .ignore

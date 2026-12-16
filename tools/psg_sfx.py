@@ -25,11 +25,13 @@ Usage from any patch module:
 
 from tools.rom_lib import RomImage
 
-# Unused low-RAM longword ($FF0068..$FF006B, verified 0 references in base ROM).
-# Stores the ROM address of the next frame in the active PSG script (0 = idle).
-RAM_PSG_SFX_PTR = 0x00FF0068
+# Unused scalar-block RAM longword ($FF2640..$FF2643, verified 0 references in base ROM,
+# outside intro starfield $FF0010..$FF060F, and cleared by boot $00025C, restart $032E50,
+# and starfield exit $03460C). Stores ROM address of next PSG script frame (0 = idle).
+RAM_PSG_SFX_PTR = 0x00FF2640
 
-_VBLANK_VANILLA_BYTES = bytes.fromhex("527900FF0000")  # addq.w #1, $FF0000.l
+_VBLANK_VANILLA_BYTES = bytes.fromhex("527900FF0000")   # addq.w #1, $FF0000.l
+_RESTART_VANILLA_BYTES = bytes.fromhex("42B900FF0002")  # clr.l  $FF0002.l at $032E3E
 
 
 def psg_tone(ch: int, period: int) -> list[int]:
@@ -61,7 +63,7 @@ def encode_psg_script(frames: list[list[int]]) -> bytes:
 
 
 def ensure_psg_player(rom: RomImage) -> None:
-    """Install the shared 60 Hz VBlank PSG SFX player at $00036A (idempotent)."""
+    """Install the shared 60 Hz VBlank PSG SFX player at $00036A and reset mute at $032E3E (idempotent)."""
     if bytes(rom.data[0x00036A:0x000370]) != _VBLANK_VANILLA_BYTES:
         return
 
@@ -97,3 +99,15 @@ def ensure_psg_player(rom: RomImage) -> None:
         rts
     """)
     rom.patch_jsr(0x00036A, psg_vblank_hook, expected=_VBLANK_VANILLA_BYTES)
+
+    # Clear PSG pointer & mute all 4 SN76489 channels on soft-reset / Game Over / Beat Game ($032E3E)
+    psg_reset_mute = rom.alloc_asm(f"""
+        clr.l   0x00FF0002.l
+        clr.l   0x{RAM_PSG_SFX_PTR:08X}.l
+        move.b  #0x9F, 0x00C00011.l
+        move.b  #0xBF, 0x00C00011.l
+        move.b  #0xDF, 0x00C00011.l
+        move.b  #0xFF, 0x00C00011.l
+        rts
+    """)
+    rom.patch_jsr(0x032E3E, psg_reset_mute, expected=_RESTART_VANILLA_BYTES)

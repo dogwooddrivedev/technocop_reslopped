@@ -62,7 +62,7 @@ local unique_pcs = {}
 local unique_pc_count = 0
 local failed = false
 
--- Hang detection: track tight PC loop (<= 8 bytes span) AND frozen 68k work RAM
+-- Hang detection: track tight PC loop (<= 12 bytes span) AND frozen 68k work RAM
 local window_min_pc = nil
 local window_max_pc = nil
 local last_ram_hash = nil

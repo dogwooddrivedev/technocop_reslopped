@@ -166,7 +166,17 @@ def apply(rom: RomImage) -> None:
         rts
     """)
 
+    # 5. Clear hurt scratch RAM on every on-foot stage init ($02AA10: clr.w $ff002a.l)
+    #    so damage blink/knockback can never carry across stage transitions or soft resets.
+    onfoot_init_clear_hook = rom.alloc_asm(f"""
+        clr.w   0x00FF002A.l
+        clr.w   0x{RAM_IFRAMES:08X}.l
+        clr.w   0x{RAM_KB_STATE:08X}.l
+        rts
+    """)
+
     rom.patch_jmp(0x02F972, damage_entry_hook, expected=bytes.fromhex("4A7900FF2522"))
     rom.patch_jsr(0x02F9C2, damage_post_hook, expected=bytes.fromhex("33C100FF25AE"))
     rom.patch_jsr(0x0335CA, knockback_update_hook, expected=bytes.fromhex("4EB90002E7CC"))
     rom.patch_jsr(0x03367A, player_blink_hook, expected=bytes.fromhex("303900FF0052"))
+    rom.patch_jsr(0x02AA10, onfoot_init_clear_hook, expected=bytes.fromhex("427900FF002A"))

@@ -25,19 +25,21 @@
 | Address | Size | Name | Status | Notes |
 |---|---|---|---|---|
 | `$FF0000` | word | `frame_counter` | `[verified]` | Increments by 1 each 60 Hz VBlank at `$00036A` (`0x0002` at frame 555 -> `0x01BF` at frame 1000) |
-| `$FF0002` | long | `vblank_mode_magic` | `[verified]` | `'END_'` (`$454E445F`) -> `$033B46`; `'FFEJ'` (`$4646454A`) -> `$025072` |
+| `$FF0002` | long | `vblank_mode_magic` | `[verified]` | `'END_'` (`$454E445F`) -> `$033B46`; `'FFEJ'` (`$4646454A`) -> `$025072` (active on title screen `$03370C`, cleared to `0` at `$032E7C` when gameplay begins) |
 | `$FF000A` | word | `intro_delay_counter` | `[verified]` | Decremented per HV wait in RazorSoft logo delay loop at `$033C7E` (`subq.w #1, $ff000a.l`) |
 | `$FF0022` | word | `player_action_lock` | `[verified]` | Non-zero during locked player actions (dive/roll `$02EDB4`, elevator, death/hurt); blocks walking/crouching/shooting |
 | `$FF0028` | word | `scroll_left_tiles` | `[verified]` | On-foot horizontal scroll column counter (incremented in `$02E796` / decremented in `$02E736`); when `0` alongside `$FF002A` and `$FF25AC`, `$02E6F0` blocks further left scrolling |
 | `$FF002A` | word | `scroll_left_ext` | `[verified]` | Secondary left-scroll guard checked alongside `$FF0028` and `$FF25AC` in `$02E6F0` |
 | `$FF0032` | word | `driving_overlay_timer` | `[verified]` | 48-tile hardware sprite overlay countdown (15 FPS ticks, VRAM `$F120` / tiles `$789..$7B8`). Used by driving (`$028C78`, palette 3) and reused on-foot by `onfoot_start_hint` (`$033412`/`$03356A`, palette 0) |
-| `$FF0048` | word | `hurt_knockback_state` | `[verified]` | Unused low-RAM word repurposed by `damage_feedback` (high byte `$FF0048` = remaining knockback ticks; low byte `$FF0049` = push direction `$04` Left / `$08` Right) |
-| `$FF004A` | word | `driving_start_flags` | `[verified]` | Unused low-RAM word repurposed by `driving_start_polish` (`$FF004B` bit 0 = auto-accel to 30 MPH active, bit 1 = 3×16 control hint overlay active) |
-| `$FF004C` | word | `hurt_iframe_timer` | `[verified]` | Unused low-RAM word repurposed by `damage_feedback` (remaining invulnerability & 7.5 Hz sprite-blink ticks at 15 FPS) |
+| `$FF0048` | word | `hurt_knockback_state` | `[verified]` | Repurposed low-RAM word used by `damage_feedback` (high byte `$FF0048` = remaining knockback ticks; low byte `$FF0049` = push direction `$04` Left / `$08` Right). **Warning:** `$FF0010..$FF060F` is reused by intro starfield `$034420` (cleared on exit at `$03460C`) |
+| `$FF004A` | word | `driving_start_flags` | `[verified]` | Repurposed low-RAM word used by `driving_start_polish` (`$FF004B` bit 0 = auto-accel to 30 MPH active, bit 1 = 2-row control hint overlay active). Overwritten by intro starfield `$034420` (cleared at `$03460C`) |
+| `$FF004C` | word | `hurt_iframe_timer` | `[verified]` | Repurposed low-RAM word used by `damage_feedback` (remaining invulnerability & 7.5 Hz sprite-blink ticks at 15 FPS). Overwritten by intro starfield `$034420` (cleared at `$03460C`) |
 | `$FF0052` | word | `queued_player_sprite` | `[verified]` | Player `sprite_id` queued by `$030DFE` and rendered at `$0336A0` (`$FF0054` = X, `$FF0056` = Y); vanilla uses low byte `$00..$FF` |
-| `$FF0068` | long | `psg_sfx_ptr` | `[verified]` | Unused low-RAM longword (`$FF0068..$FF006B`) repurposed by the shared 60 Hz SN76489 PSG SFX player (`tools/psg_sfx.py`, ticked from VBlank `$00036A`): `0` = idle, non-zero = ROM pointer to next frame in active PSG script |
 | `$FF006C` | word | `onfoot_next_vblank` | `[verified]` | On-foot main loop sets `frame_counter + 4` (`$0334DE`) and spins until `$FF0000 >= $FF006C` -> **15 FPS (4 VBlanks/tick)** |
+| `$FF0072` | word | `sprite_attr_or_mask` | `[verified]` | Per-draw sprite attribute OR-mask cleared by `$00083C` (`draw_metasprite`) and OR'd into SAT tile attrs at `$0008FC` |
+| `$FF0074` | word | `sprite_y_anchor_mode` | `[verified]` | Metasprite vertical anchor flag checked in `$000886` (`0` = subtract full height, `1` = subtract 3/4 height, `$FF` = top-left / no Y shift) |
 | `$FF0084` | long | `sprite_ptr_table` | `[verified]` | Pointer to ROM table of 32-bit metasprite descriptors indexed by `sprite_id << 2` (high byte = palette/flags, low 24 bits = descriptor ROM address); read by `$00083C` |
+| `$FF009E` | byte[640] | `sat_buffer_a` | `[verified]` | Double-buffered VDP Sprite Attribute Table A (`$FF009E..$FF031D`; buffer B at `$FF031E..$FF059D`), 80 × 8-byte entries (`+0` Y, `+2` size/link, `+4` attr/tile, `+6` X); written by `$00098E` via cursor `$FF1606` |
 | `$FF0DD2` | word[] | `sprite_vram_cache` | `[verified]` | Dynamic VRAM tile index cache per `sprite_id` (populated on demand by `$0007A8` from `$00083C`) |
 | `$FF161A` | word | `pad1_cooked` | `[verified]` | Written by `$000402`. Low byte: bits 0–3 held D-pad (`01`=Up, `02`=Down, `04`=Left, `08`=Right); bits 4–7 newly-pressed (`10`=B, `20`=C, `40`=A, `80`=Start) |
 | `$FF161C` | word | `pad1_raw` | `[verified]` | Written by `$000402`. Low byte: all 8 buttons active-high held state |
@@ -68,17 +70,20 @@
 | `$FF177A` | word | `timer_seconds` | `[verified]` | Shared HUD timer seconds (`0..59`); cleared on mission start, wraps `0 -> 59` while decrementing `$FF1778` |
 | `$FF1782` | word | `driving_stage_banner_timer` | `[verified]` | `"STAGE #"` sky banner countdown (`$1E` = 30 ticks / 2.0 s -> 0 in `$028CE0`); tick `$1E` runs `$028D44` (`driving_mission_init`), tick `1` runs `$028DA4` (upgrade award / start hint) |
 | `$FF179C` | word | `reload_timer` | `[verified]` | On-foot weapon reload lockout timer (ticks at 15 FPS). Set to `20` (`$14`) on every 10th Magnum shot (`$02F0F2`) or `30` (`$1E`) on Net Gun shot (`$02F0C0`); blocks B-button firing at `$02F098`; decremented in `$033570` and clears HUD message bar on reaching 0 |
-| `$FF179E` | word | `net_ammo` | `[verified]` | Net Gun ammo count (initialized to `5` at `$028D70` and `$02AF54`; shown as 5 red pips on wrist HUD) |
+| `$FF179E` | word | `net_ammo` | `[verified]` | Net Gun ammo count (initialized to `5` at `$028D70` and `$02AF54`; not shown on HUD) |
 | `$FF17A0` | word | `magnum_ammo` | `[verified]` | Magnum magazine counter (not shown on HUD). Initialized to `10` (`$0A`) at `$028D78` & `$02AEBE`; decremented at `$02F0E0`; resets to `10` and triggers `$FF179C = 20` on hitting 0 |
 | `$FF17A2` | word | `driving_upgrade_counter` | `[verified]` | Stages completed since last car upgrade; when `>= 2` at `$028DA4` (and `$FF17A4 < 4`), awards next upgrade and shows 2-line banner (`$02A846`) |
 | `$FF17A4` | word | `driving_upgrade_level` | `[verified]` | Number of car upgrades awarded (`0..4`: turbo, wheel rams, rapid cannon, 5 nukes) |
 | `$FF17B6` | word | `driving_timer_subtick` | `[verified]` | Driving timer sub-second divider at `$027BB8`; vanilla reloads to `2` (`$027BC4`) -> 3 ticks × 4 VBlanks = **12 frames/sec (5× real time, 12s per displayed minute)** |
 | `$FF17BA` | long | `driving_dist_accum` | `[verified]` | 16.16 fixed-point tenths-of-a-mile accumulator (`$027C14`); subtracts `$FF1648` each tick, reloads `+$000F0000` (`15` Z-units = `0.1` mi) on underflow |
 | `$FF17C8` | word | `driving_arrival_timer` | `[verified]` | Arrival crime-info countdown (`$C8`=200 -> 0 at 15 FPS in `$027A0C`). Freezes timer & distance immediately (`$027B9E`); shows State 1 at `$96`, State 2 at `$6E`, State 3 (`"PULLING OVER NOW!"`) + `$FF166A=1` at `$46`; if still not braking/pulling over at `1`, resets road to start (`$027A76`) |
-| `$FF2514` | word | `scroll_delta` | `[verified]` | Horizontal scroll step (`0..8` px/tick) computed in `$02EEF2` (`onfoot_walk_update`) and consumed by `$02B8C6` -> `$02E6F0`/`$02E776` |
+| `$FF250A` | word | `hud_ticker_active` | `[verified]` | Non-zero while an on-foot HUD status ticker message is displayed; cleared at `$033584` when `$FF179C` reload timer expires |
+| `$FF2514` | word | `scroll_delta` | `[verified]` | Horizontal scroll step (`0..8` px/tick) cleared each tick at `$02E818`, computed in `$02EEF2` (`onfoot_walk_update`), and consumed by `$02B8C6` -> `$02E6F0`/`$02E776` |
 | `$FF251A` | word | `crouch_step` | `[verified]` | On-foot crouch animation step: `0`=standing, `1..3`=transition frames, `4`=fully crouched |
 | `$FF251C` | word | `standing_up_flag` | `[verified]` | `0`=crouching/holding crouch (sticky), `1`=standing back up (set when Up pressed at `$02EA38`) |
 | `$FF251E` | word | `roll_step` | `[verified]` | Dive-roll / jump animation counter (`1..11` at `$02ED64`), triggered by A button (`$02ED04`) |
+| `$FF2520` | word | `player_door_enter_flag` | `[verified]` | Non-zero while entering/exiting a door or stage transition (`$02EAD0`); checked by `$02F972` to ignore damage |
+| `$FF2522` | word | `player_invuln_flag` | `[verified]` | Non-zero during invulnerable cutscene/exit states; checked first in `$02F972` (`player_take_damage`) to ignore damage |
 | `$FF2528` | word | `shoot_facing` | `[verified]` | Facing direction (`$04`=Left, `$08`=Right) matching currently loaded L/R shoot sprite pointers (`$FF2582`–`$FF259E`) |
 | `$FF253A` | word | `walk_frame` | `[verified]` | On-foot walk animation frame index (`0..7`); increments Right / decrements Left (`$02EF62`), footstep SFX `#$14` when `(walk_frame & 3) == 3` |
 | `$FF253C` | word | `shoot_cooldown` | `[verified]` | Aiming/ready stance countdown (`5 -> 0` at `$02F4CA`); follow-up shots while `> 0` skip draw (`$02F186`) |
@@ -91,18 +96,23 @@
 | `$FF254E` | word | `death_collapse_a` | `[verified]` | 4-frame death collapse intro counter (`$02E82E`, tables `$030E80` R / `$030E9E` L). Set to `4` on hit, but `$02F90E` clears it immediately on the same tick if `$FF2552 == 0` (non-lethal) |
 | `$FF2550` | word | `death_collapse_b` | `[verified]` | 3-frame death collapse intro counter (`$02E8CE`, tables `$030EBC` R / `$030ED4` L). Set to `3` on hit, but `$02F914` clears it immediately on the same tick if `$FF2552 == 0` (non-lethal) |
 | `$FF2552` | word | `player_death_timer` | `[verified]` | Set to `$19` (25 ticks) on lethal hit (`$02F996`); locks player (`$FF0022 = 1`) and restores `$FF25AE = $90` when it expires at `$02F8FC` |
+| `$FF256C` | word | `elevator_active` | `[verified]` | Non-zero while riding an elevator; checked by `shoot_while_walking`, `animated_reload`, and `damage_feedback` to avoid interfering with elevator sequences |
 | `$FF2570` | word | `shoot_move_lock` | `[verified]` | Set to `1` during shooting (`$02F248` etc.) and elevators (`$0309C2`); causes `$0303C2` -> `$0303F6` to mask D-pad out of `$FF2546` |
 | `$FF2576` | word | `player_stamina` | `[verified]` | Stamina bar under HUD timer (`0..$26` = `0..38`; regenerates `+1` every 2nd tick = 7.5 Hz at `$02F958` gated by `$FF1720`). Only consumer is dive-roll (`$02ED40`–`$02ED52`), which subtracts `15` (`$0F`) before checking `> 0` (so pressing A at `0..15` aborts the roll *and* drives stamina negative down to `-15`) |
 | `$FF257A` | byte | `wall_block_a` | `[verified]` | Collision wall-block bits OR'd with `$FF257C` (`& 3`) to index `$031014` (`walk_wall_mask_table`) |
 | `$FF257C` | byte | `wall_block_b` | `[verified]` | Right/left wall-block bits cleared each tick at `$02FE4A` and set by `$02FE30` (`onfoot_collision_update`) |
 | `$FF257E` | word | `weapon_toggle` | `[verified]` | `0` = Magnum, non-zero = Net Gun; inverted (`not.w`) on C button press at `$02FC0A` |
 | `$FF2580` | word | `net_active` | `[verified]` | Non-zero while a fired net is active in flight (set at `$02F0D4`, cleared at `$02E462`/`$02E5F2`); blocks firing another net at `$02F0AC` |
+| `$FF2582` | word | `muzzle_flash_dir` | `[verified]` | `0` = Right (`$20`), `1` = Left (`$21`); toggled alongside `$FF2584..$FF259E` pointers when changing shoot facing (`$02F120`) |
+| `$FF2584` | long[2] | `shoot_muzzle_ptrs` | `[verified]` | Active (`$FF2584`) and opposite-facing (`$FF2588`) muzzle flash `(dx, dy)` offset pointers; sign of `($FF2584)` also selects projectile velocity sign at `$02F522` |
 | `$FF258C` | word | `shoot_queued_count` | `[verified]` | Queued shots counter (incremented at `$02F172` on B press, decremented at `$02F544` after each bullet spawns) |
+| `$FF2592` | long[4] | `shoot_anim_ptrs` | `[verified]` | Active/opposite fire-table pointers (`$FF2592`/`$FF2596`) and holster-table pointers (`$FF259A`/`$FF259E`) swapped on facing change (`$02F128`) |
 | `$FF25A2` | word | `onfoot_pad_ud` | `[verified]` | Masked Up/Down bits (`$03`) of `$FF2546` stored by `$0303EA` |
 | `$FF25AC` | word | `scroll_left_override` | `[verified]` | Override flag allowing `$02E6F0` to scroll left even when `$FF0028 == 0` and `$FF002A == 0` |
 | `$FF25AE` | word | `player_health` | `[verified]` | On-foot health (`0..$90` = `0..144`; HUD bar at `$02B072` draws `health >> 1`, max `$48` = 72 px) |
 | `$FF261A` | word | `onfoot_rng_word` | `[verified]` | Per-tick RNG word written by `$02DE12` (`$02A932`); bit 3 (`$08`) gives enemy projectiles `dy = 1` downward drift at `$02DF28` |
-| `$FF2628` | word | `player_lives` | `[verified]` | Player lives (`0..5`; initialized to `5` at `$032ED4`, decremented on lethal hit at `$02F990`) |
+| `$FF2628` | word | `player_lives` | `[verified]` | Player lives (`0..5`; initialized to `5` at `$032ED4`, decremented on lethal hit at `$02F990`; rendered as the 5 red rectangles below the suspect portrait at `$02F84C` via VRAM `$FB02` tiles `$86AD` lit / `$86AE` dark) |
+| `$FF2640` | long | `psg_sfx_ptr` | `[verified]` | Unused scalar-block longword (`$FF2640..$FF2643`, outside intro starfield `$FF0010..$FF060F`, cleared on boot/restart/starfield-exit) repurposed by `tools/psg_sfx.py` (`0` = idle, non-zero = ROM pointer to next 60 Hz SN76489 PSG frame; muted & cleared at `$032E3E`) |
 | `$FF264C` | word | `onfoot_timer_subtick` | `[verified]` | On-foot timer sub-second divider at `$02FA0C`; vanilla reloads to `4` (`$02FA16`) -> 5 ticks × 4 VBlanks = **20 frames/sec (3× real time, 20s per displayed minute)**. Reloading to `14` (`$000E`) gives exact 60 frames = 1.000s NTSC |
 | `$FF2870` | word[8] | `enemy_proj_active` | `[verified]` | Active flags for 8 enemy projectile/thrown-object slots paired with `$FF290C` (`8 × 32B`: `+$12`=`dy`, `+$14`=`accum_y_drop`, `+$1C`=explosion timer, `+$1E`=arc/gravity flag) |
 
@@ -114,12 +124,19 @@
 | `$000368` | HBlank Handler | `[verified]` | From L4 vector (`rte`) |
 | `$00036A` | VBlank Handler | `[verified]` | Increments `$FF0000`, dispatches on `$FF0002` (`'END_'` / `'FFEJ'`) |
 | `$000402` | `read_controller_1` | `[verified]` | Polls `$A10003`, writes `$FF161C` (raw), `$FF161E` (prev), `$FF161A` (cooked) |
+| `$00064C` | `vdp_dma_vram` | `[verified]` | Triggers 68k->VRAM DMA (`d0` = VRAM dest, `a0` = source RAM/ROM ptr, `d1` = word count); clobbers `d0`, `d2`, `a5`, `a6` |
 | `$0007A8` | `load_sprite_vram` | `[verified]` | Uploads a metasprite's 4bpp tiles from ROM to VRAM DMA buffer (`$FF160E`), returning `d7 = tile_idx + 1` (Z=1 on success) |
-| `$00083C` | `draw_metasprite` | `[verified]` | Dynamic VRAM-cached metasprite renderer; looks up `($FF0084)[d0*4]`, uploads tiles on cache miss via `$0007A8` into `$FF0DD2`, emits hardware SAT pieces in `$0008B8`–`$000958` using size table `$00096E` |
-| `$001378` | `render_sprite_glyph` | `[verified]` | Copies one 8×8 4bpp tile (32 bytes) from `$07F806` (ASCII `'A'`-based) or clears 32 bytes for `' '` into `(a0)+` |
+| `$00083C` | `draw_metasprite` | `[verified]` | Dynamic VRAM-cached metasprite renderer; looks up `($FF0084)[d0*4]`, uploads tiles on cache miss via `$0007A8` into `$FF0DD2`, emits hardware SAT pieces in `$0008B8`–`$000958` using size table `$00096E` *(stock bug: no 80-sprite cap)* |
+| `$00098E` | `emit_sat_sprite` | `[verified]` | Appends one 8-byte VDP SAT entry (`d1`=Y, `d2`=size/link, `d3`=tile/attr, `d0`=X) to `($FF1606)` in `$FF009E`/`$FF031E` and increments `$FF160A`/`$FF160C` (clobbers `a0`; *stock bug: no 80-sprite cap*) |
+| `$0009BC` | `sat_reverse_and_dma` | `[verified]` | Reverses SAT buffer A (`$FF009E`) into buffer B (`$FF031E`) and updates link bytes *(stock bug: no zero-sprite guard at `$0009D4`, overflows into `$FF059E` VRAM cache template if >80 sprites)* |
+| `$001378` | `render_sprite_glyph` | `[verified]` | Copies one 8×8 4bpp tile (32 bytes) from `$07F806` (ASCII `'A'`-based) or clears 32 bytes for `' '` into `(a0)+` (clobbers `d0`, `a1`) |
+| `$025072` | `pcm_dac_vblank_update` | `[verified]` | Z80 PCM/DAC feeder called on 60 Hz VBlank (`$000392` when `$FF0002 == 'FFEJ'`) and main loops *(stock quirk: doesn't poll `$A11100` bus grant and is VBlank-reentrant)* |
 | `$02561C` | `driving_dash_print` | `[verified]` | Renders a 72-char driving dashboard monitor string from `a6` into `$FFFFC8B8` (36 tiles, 2 chars/tile via `$0013A8`), DMA'd to VRAM `$CB80` each tick by `$02920A` |
 | `$0256E0` | `driving_mission_init` | `[verified]` | Reads `$02A4A2[$FF1734 * 8]`: road ptr `+0`, driving minutes `+4` -> `$FF1778`, clears `$FF177A` at `$025700` (`4279 00FF177A`, hooked by `realtime_mission_timer` to load driving seconds from `+7` and prime `$FF17B6`), sums road segments `((word)+1)*15` before `$029B12` and sets `$FF1776 = floor(total_Z / 150)`, `$FF1774 = 0` |
+| `$02578E` | `onfoot_gameover_countdown` | `[verified]` | Checks `$FF175C` Game Over countdown timer; transitions via `$025758` -> `$025788` (`jmp $032E3E`) on expiration |
 | `$025A16` | `driving_speedo_rpm_hud` | `[verified]` | Updates driving dashboard RPM (`$FF163C`, floor `$320` = 800 RPM) and MPH (`$FF1648 / $08F2` at `$025AB2`) gauges & bar sprites |
+| `$026644` | `driving_z_speed_ramp` | `[verified]` | Ramps `$FF1648` toward `$FF1644` *(stock bug: `$02665A`/`$0266A6` use 16-bit `cmp.w`/`neg.w` on 32-bit delta, snapping speed in 1 frame)* |
+| `$026A44` | `driving_car_collision` | `[verified]` | Driving car collision momentum math *(stock bug: `$026B20` adds `#$253E` instead of `#$266A` for Hydraulic Wheel Rams lateral mass)* |
 | `$026B8C` | `aabb_overlap_1d` | `[verified]` | 1D interval overlap check (`[d0..d1]` vs `[d2..d3]`), increments `d5` on overlap |
 | `$0272FE` | `driving_road_loader` | `[verified]` | Look-ahead road buffer loader (`$FA` = 250 Z-units ahead); hitting sentinel `$029B12` sets `$FF16D2 = 1` and `$FF17C8 = $C8` (`200` ticks) |
 | `$0279F0` | `driving_hud_and_arrival` | `[verified]` | Calls `$027E26` (damage bar), `$027B9E` (timer + distance), and runs `$FF17C8` multi-state crime-info display (`$96` State 1, `$6E` State 2, `$46` State 3 + `$FF166A=1`, `$01` road-reset fallback) |
@@ -137,15 +154,18 @@
 | `$02A846` | `driving_upgrade_banners` | `[verified]` | 4 × 48-byte (2 lines × 24 chars) uppercase strings for car upgrade awards (`DUAL STAGE TURBO CHARGER`, `HYDRAULIC WHEEL RAMS`, `RAPID FIRE 20MM CANNON`, `FIVE NUKE'EM EXPLOSIVES`) |
 | `$02A932` | `rng_next` | `[verified]` | LFSR PRNG updating `$FF16EE`, returns random byte replicated across `d0` |
 | `$02A960` | `play_sfx` | `[verified]` | Plays Z80 SFX ID in `d0` (jumps to `$025312`). Confirmed on-foot IDs: `#$0A` death, `#$0B` dive-roll, `#$0C` hurt grunt, `#$12` Magnum gunshot, `#$14` footstep, `#$15` enemy gunshot, `#$16` item pickup chime, `#$1D` crisp percussive "ch", `#$1E` sharp metallic "chik" |
+| `$02AA10` | `onfoot_player_pos_init` | `[verified]` | Resets on-foot scroll counters, `$FF1764 = $64`, `$FF1766 = $44`, `$FF254C = 0`, then falls into `$02AA5A` (jumped to at `$033418` after `$02AF00`) |
 | `$02AA5A` | `onfoot_mission_timer_init` | `[verified]` | Reads `$02A4A2[$FF1734 * 8 + 5]` -> `$FF1778` (minutes) and clears `$FF177A` (seconds) at `$02AA6E` |
 | `$02AEBE` | `onfoot_magnum_init` | `[verified]` | Initializes `$FF17A0 = 10` (`$0A`) on entering on-foot stage (`$02AF54` initializes `$FF179E = 5`) |
+| `$02AF00` | `onfoot_stage_vars_init` | `[verified]` | Initializes on-foot stage clip bounds (`$FF0076..$FF007C`), scroll override `$FF25AC = 0`, and net ammo `$FF179E = 5` (called at `$033412`) |
 | `$02B072` | `onfoot_draw_health_bar` | `[verified]` | Redraws on-foot HUD health bar from `$FF25AE >> 1` (max `$48` = 72 px) |
 | `$02B1EC` | `hud_print_ticker` | `[verified]` | Renders 30-char HUD status string from `a6` into `$FF8C12` buffer (used for `"RELOADING"` at `$032592` and blank clear at `$0325B2`) |
 | `$02B8C6` | `onfoot_scroll_update` | `[verified]` | Checks Left (`bit 2`) / Right (`bit 3`) in `$FF2546` and calls `$02E6F0` (`scroll_left`) or `$02E776` (`scroll_right`) using `$FF2514` |
+| `$02C43A` | `enemy_wounded_cooldown` | `[verified]` | Non-boss wounded behavior *(stock bug: `$02C456` runs `lsr.b #1, $f(a1)` every tick, zeroing attack cooldown mask in 4 ticks)* |
 | `$02D084` | `player_take_damage_standing` | `[verified]` | Wrapper around `$02F972` used by enemy gunshots (`$02D0F8`, `$02D188`); skips damage when crouched (`$FF251A == 4`) or crouch-shooting (`$FF253E != 0 && $FF2542 != 0 && $FF2540 == 0`) |
 | `$02DDF4` | `onfoot_tick_counters` | `[verified]` | Called once per 15 FPS tick at `$0336C2`; flips `$FF1720` (`onfoot_odd_tick`) and advances `$FF25E0` (`0..31`) |
 | `$02DEBA` | `enemy_spawn_projectile` | `[verified]` | Spawns enemy projectile/thrown object (`d0` = type `0..5` from `$031A82`) into `$FF2870`/`$FF290C`. Type `3` sets `+$1E = 1` (lobbed grenade/arc). 50% RNG (`$FF261A & 8` at `$02DF28`) sets `+$12 = 1` (1 px/2-tick downward drift) |
-| `$02E070` | `enemy_projectiles_update` | `[verified]` | Updates active `$FF290C` projectiles. Crouch check at `$02E166` -> `$02E1C2` (`cmpi.w #$2, $14(a1)`) only avoids projectiles whose accumulated Y drop `+$14 < 2`; drifting throws reach `2` after 4 ticks (~0.27s) and hit crouched players. Explosions (`$02E23E`, `+$1C == 3`) deal `$47` damage with no crouch check |
+| `$02E070` | `enemy_projectiles_update` | `[verified]` | Updates active `$FF290C` projectiles. Crouch check at `$02E166` -> `$02E1C2` (`cmpi.w #$2, $14(a1)`) only avoids projectiles whose accumulated Y drop `+$14 < 2`. Explosions (`$02E23E`, `+$1C == 3`) deal `$47` damage *(stock bugs at `$02E274`: missing `ext.l` on `d0..d3` before 32-bit `$026B8C` and no `$FF2552`/`$FF251E`/`$FF256C` guards)* |
 | `$02E6F0` | `scroll_left` / `$02E776` `scroll_right` | `[verified]` | Scrolls on-foot playfield/camera by `$FF2514` pixels (safe no-op when `$FF2514 == 0`) |
 | `$02E7CC` | `onfoot_player_update` | `[verified]` | Main on-foot player state/input/render dispatcher called from `$0335CA` |
 | `$02EA20` | `onfoot_stand_up_trigger` | `[verified]` | If Up pressed (`$FF2546` bit 0) and `$FF251A != 0`, sets `$FF251C = 1` |
@@ -159,13 +179,13 @@
 | `$02F434` | `onfoot_shoot_draw` | `[verified]` | Draw-weapon animation (`$FF2540` countdown using `$03102C`/`$0310D8` standing, `$031044`/`$0310F0` crouched) |
 | `$02F478` | `onfoot_shoot_fire` | `[verified]` | Fire-weapon animation (`$FF2542`: 2=aim, 1->0=draws muzzle flash `$20/$21` at `$02F4EA..$02F500` & plays SFX `#$12` at `$02F506..$02F50A` unconditionally in vanilla even for Net Gun, then calls `$02F5F4`; `$FF253C` ready-stance cooldown) |
 | `$02F562` | `onfoot_shoot_holster` | `[verified]` | Holster-weapon animation (`$FF2544`); crouched shot exit at `$02F58A` sets `$FF251A = 4` and vanilla `$02F59E` does `ori.w #2, d0` before `bra $02EAD0` |
-| `$02F5F4` | `onfoot_spawn_projectile` | `[verified]` | Allocates slot in `$FF2894`/`$FF2654` and spawns Magnum bullet (`$FF257E == 0`) or Net Gun snare (`$FF257E != 0`, checks `$FF179E > 0`) |
+| `$02F5F4` | `onfoot_spawn_projectile` | `[verified]` | Allocates slot in `$FF2894`/`$FF2654` and spawns Magnum bullet (`$FF257E == 0`) or Net Gun snare (`$FF257E != 0`, checks `$FF179E > 0`) *(stock bug at `$02F634`: `move.w #$22, d1` clobbers muzzle X before `$02F65E` wall raycast)* |
 | `$02F89E` | `player_death_timer_tick` | `[verified]` | Called every tick via `$02F762` -> `$02F820`. Decrements `$FF254E`/`$FF2550`/`$FF2552` while dying, or immediately clears `$FF254E` & `$FF2550` at `$02F90E` whenever `$FF2552 == 0` (non-lethal hit) |
 | `$02F91C` | `onfoot_stamina_update` | `[verified]` | Called once per 15 FPS tick via `$02F72E` (`$02F768`). Draws stamina indicator sprite (`$86B3`) at `x = $DE + max(0, $FF2576)`, `y = $13A`, then increments `$FF2576` by `+1` up to `$26` (38) when `$FF1720 == 0` (every 2nd tick = 7.5 Hz) |
 | `$02F972` | `player_take_damage` | `[verified]` | Central on-foot damage handler (`d0` = damage). Subtracts `d0` from `$FF25AE` and redraws HUD bar (`$02B072`) — **no** flinch, blink, palette flash, i-frames, or hurt SFX on non-lethal hits. On `<= 0`, decrements `$FF2628`, sets `$FF2552 = $19`, and plays death SFX `#$0A` |
 | `$02F9E4` | `onfoot_timer_tick` | `[verified]` | Called once per 15 FPS tick via `$02F75E` -> `$02F9D8`. Decrements `$FF264C` (reload `#$4` at `$02FA16` -> 20 frames/sec = 3× real time), decrements `$FF177A`/`$FF1778`, triggers timeout at `0:00` |
 | `$02FBFE` | `onfoot_weapon_switch` | `[verified]` | Toggles `$FF257E` on C button press (`0` = Magnum, non-zero = Net Gun) |
-| `$02FE30` | `onfoot_collision_update` | `[verified]` | Updates wall-block flags `$FF257A`/`$FF257C` and map pointer `$FF2572` from player X and scroll position |
+| `$02FE30` | `onfoot_collision_update` | `[verified]` | Updates wall-block flags `$FF257A`/`$FF257C` and map pointer `$FF2572` from player X and scroll position *(stock bugs: landmine `$02FFDA` does `clr.l $ff2572.l` leaving it NULL for subsequent callers; `$03001C` writes OOB if all 8 projectile slots full)* |
 | `$0303A0` | `onfoot_latch_input` | `[verified]` | Copies `$FF161A` -> `$FF2546`, updates `$FF254C` (facing) and `$FF25A2` (Up/Down); `$0303F6` handles `$FF2570 != 0` lock (`$030412`: `andi.w #$80, d1`) |
 | `$030DC2` | `play_hurt_sfx_0c` | `[verified]` | Register-preserving helper (`movem.l d0-d7/a0-a6`) that plays hurt grunt SFX `#$0C` via `$02A960` |
 | `$030DDA` | `onfoot_draw_sprite` | `[verified]` | Clips `(d1, d2)` to playfield bounds and jumps to `$00083C` (`draw_metasprite`) |
@@ -177,10 +197,12 @@
 | `$03102C` | `shoot_sprite_tables` | `[verified]` | 6-byte `(sid, dx, dy)` tables for standing/crouched draw & fire: Stand Draw R `$03102C` (`$13/$12/$11`), Crouch Draw R `$031044` (`$37..$33`), Stand Fire R `$031068` (`$15/$14`), Crouch Fire R `$03107A` (`$17/$16`), Stand Draw L `$0310D8` (`$1B/$1A/$19`), Crouch Draw L `$0310F0` (`$3C..$38`), Stand Fire L `$031114` (`$1D/$1C`), Crouch Fire L `$031126` (`$1F/$1E`) |
 | `$032592` | `hud_str_reloading` | `[verified]` | 30-byte HUD ticker string (`\\\\\\\\\\RE\LOADING\\\\\\\\\\`); `$0325B2` is the 30-space clear string |
 | `$032732` | `suspect_briefing_table` | `[verified]` | 11 entries × 12 bytes (Missions 1–11 in order): Dan Butch, Dave Rock, Rob Krull, Bill Drune, Mike Metak, Kevin Zak, Bob Devio, Don John, Mike Grubb, Cam Davie, D.O.A. King Pin |
+| `$032E3E` | `game_main_entry` | `[verified]` | Main title/restart entry point (reached from boot `$000360`, Game Over `$025788`, and Beat Game `$032E94`); clears `$FF0002`, clears `$FF0000..$FF4FFF`, runs RazorSoft logo (`$033C38`) and starfield (`$034420`), then enables VBlank (`$032E72: move.w #$2000, sr`). *(Note: Game Over/Beat Game re-enter here with `sr = $2000` still enabled!)* |
 | `$033188` | `driving_main_loop` | `[verified]` | Driving stage main loop; calls `$0279F0` -> `$027B9E` (driving timer) at `$03325E` and paces to 4 VBlanks/tick (15 FPS) via `$FF006C` at `$0332C2` |
 | `$0332DA` | `onfoot_level_init` | `[verified]` | Entry point for on-foot side-scroller from driving pull-over (`$0291E4`) |
 | `$033428` | `onfoot_main_loop` | `[verified]` | Main on-foot loop; paces ticks to 4 VBlanks (`$0334DE`: `addi.w #4, d0` -> `$FF006C`; spin-wait at `$0336FA`–`$033706`); ticks down `$FF179C` reload timer at `$033570`; renders queued player sprite `$FF0052` via `$0336A0` |
 | `$033C7E` | HV-Counter Frame Delay Loop | `[verified]` | Waits for `$C00008 == $E0` then `!= $E0`, decrements `$FF000A` until 0 (used during RazorSoft logo screen) |
+| `$034420` | `intro_starfield` | `[verified]` | Title-screen starfield intro; clears & uses **`$FF0010..$FF060F`** (`64 × 24B` stars, writing `$00020000` into `$FF0068`), then clears RAM at `$03460C` on exit |
 | `$065272` | `onfoot_sprite_ptr_table` | `[verified]` | Loaded into `$FF0084` at `$02ABE4`/`$02AD44`. Walk sprites `$00..$0F`: `[Piece 0=torso y=0, Piece 1=legs y=32]`. Stand shoot/draw `$12/$13/$14/$15` (R) & `$1A/$1B/$1C/$1D` (L): `[Piece 0=static legs y=30, Piece 1=torso, Piece 2=gun arm]` (all composite cleanly over walking legs via `$0336A0`); `$11`/`$19` has 4×4 Piece 0 at `y=15` (standing still only) |
 | `$07F806` | `sprite_font_tiles` | `[verified]` | 50 × 32-byte 8×8 4bpp white-with-black-outline uppercase font tiles (`'A'`–`'r'`, pixel indices `[0, 11, 15]`; `'['`–`'d'` = `'0'`–`'9'`, `'q'`/`$71` = `'/'`), used by `$001378` for `"STAGE #"` and driving/on-foot overlays |
 

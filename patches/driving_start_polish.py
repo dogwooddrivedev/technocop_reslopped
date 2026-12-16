@@ -58,9 +58,10 @@ HINT_LINE_2 = "B TO FIRE CANNON"              # 16 chars (16 visible, 4 sprites 
 def apply(rom: RomImage) -> None:
     assert len(HINT_LINE_1) == 28 and len(HINT_LINE_2) == 16
 
-    # 1. Enable start auto-accel on tick 1 of every driving stage ($028D4C: jsr $0256E0)
+    # 1. Enable start auto-accel & clear stale hint-layout flag on tick 1 of every driving stage ($028D4C)
     cave_stage_start = rom.alloc_asm(f"""
         bset    #0, 0x{START_FLAGS_RAM:08X}.l
+        bclr    #1, 0x{START_FLAGS_RAM:08X}.l
         jmp     0x000256E0.l
     """)
     rom.patch_jsr(
@@ -98,7 +99,7 @@ def apply(rom: RomImage) -> None:
         expected=bytes.fromhex("323900FF161A"),
     )
 
-    # 3. Display 3-second 3-line control hint overlay right as "STAGE #" finishes ($028DA4)
+    # 3. Display 3-second 2-line control hint overlay right as "STAGE #" finishes ($028DA4)
     cave_hint_overlay = rom.alloc_asm(f"""
         cmpi.w  #2, 0x00FF17A2.l
         blt.s   .show_hint

@@ -53,7 +53,7 @@ def apply(rom: RomImage) -> None:
 
     # 1. Render & DMA 48 tiles to VRAM $F120 and start 3.00s timer on stage entry ($033412)
     cave_onfoot_init = rom.alloc_asm(f"""
-        movem.l d0-d1/a0/a6, -(a7)
+        movem.l d0-d7/a0-a6, -(a7)
         lea.l   .hint_str(pc), a6
         lea.l   0x00FF68F2.l, a0
         jsr     0x00028BE0.l
@@ -62,7 +62,7 @@ def apply(rom: RomImage) -> None:
         move.w  #0x0300, d1
         jsr     0x0000064C.l
         move.w  #{HINT_DURATION_TICKS}, 0x00FF0032.l
-        movem.l (a7)+, d0-d1/a0/a6
+        movem.l (a7)+, d0-d7/a0-a6
         jmp     0x0002AF00.l
 
     .hint_str:
@@ -85,7 +85,7 @@ def apply(rom: RomImage) -> None:
         beq.s   .done
         subq.w  #1, 0x00FF0032.l
 
-        movem.l d0-d4, -(a7)
+        movem.l d0-d4/a0, -(a7)
         move.w  #0x0C00, d2
         move.w  #0x8789, d3
 
@@ -104,7 +104,7 @@ def apply(rom: RomImage) -> None:
         moveq   #4, d4
         bsr.s   .draw_row
 
-        movem.l (a7)+, d0-d4
+        movem.l (a7)+, d0-d4/a0
     .done:
         rts
 

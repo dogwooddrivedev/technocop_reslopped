@@ -28,8 +28,8 @@ No task is complete until all applicable documentation is updated:
 - Current proven skills:
   - `.agents/skills/mame-verify/SKILL.md` — Headless MAME verification, input injection, RAM watch, snapshots
   - `.agents/skills/rom-patch-build/SKILL.md` — Modular patch authoring, `RomImage` helpers, checksum & IPS build
-- Planned skill (extract once proven):
-  - `.agents/skills/m68k-re/SKILL.md` — 68000 disassembly & RAM-hunting patterns on *Technocop*
+  - `.agents/skills/m68k-re/SKILL.md` — 68000 disassembly, ROM/RAM cross-referencing, and hook safety checks on *Technocop*
+  - `.agents/skills/commit-and-push/SKILL.md` — Safe anonymized commit & push workflow
 
 ## Periodic Meta-Review (Docs, Process & Skills)
 Every **3–5 completed fixes** (or whenever the workflow feels noisy, repetitive, or out of sync), pause and do a quick meta-review:

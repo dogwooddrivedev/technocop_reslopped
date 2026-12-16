@@ -12,13 +12,15 @@ Each entry is (module_name, enabled):
 PATCHES: list[tuple[str, bool]] = [
     ("snappy_hold_duck", True),
     ("snappy_shoot", True),
-    # Magnum reload mode (mutually exclusive — flip these two booleans to switch instantly):
-    ("no_reload", False),         # Unlimited Magnum shooting (no reload)
+    # Magnum reload mode (mutually exclusive — flip these two booleans or use --reload-mode):
+    ("no_reload", False),          # Unlimited Magnum shooting (no reload)
+    # Ordering: tighter_scroll_deadzone -> shoot_while_walking -> animated_reload -> magnum_ammo_meter
     ("tighter_scroll_deadzone", True),
     ("shoot_while_walking", True),
-    ("animated_reload", True),    # 10-round Magnum mag with 0.67s animated reload + SFX (after shoot_while_walking)
+    ("animated_reload", True),     # 10-round Magnum mag with 0.67s animated reload + SFX
     ("realtime_mission_timer", True),
     ("unlimited_stamina", True),
+    ("magnum_ammo_meter", True),   # Repurpose unused stamina meter as Magnum ammo/reload gauge
     ("driving_arrival_polish", True),
     ("driving_start_polish", True),
     ("dedicated_weapon_buttons", True),

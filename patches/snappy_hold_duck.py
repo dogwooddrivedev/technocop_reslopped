@@ -66,3 +66,12 @@ def apply(rom: RomImage) -> None:
         0x02F5A2,
         expected=bytes.fromhex("00400002"),
     )
+
+    # 5. Disable vestigial `$FF251C = 1` write on Up while crouched ($02EA38..$02EA40),
+    #    which is unused under hold-to-duck and could trigger $02F56C -> $02F586's 5-tick
+    #    standing holster fallback if Up was pressed during a crouched shot.
+    rom.nop_range(
+        0x02EA38,
+        0x02EA40,
+        expected=bytes.fromhex("33FC000100FF251C"),
+    )

@@ -59,7 +59,7 @@ def main() -> int:
     # 2. Prepare clean snapshot & temp MAME dirs
     snap_dir = Path(args.snap_dir).resolve()
     snap_dir.mkdir(parents=True, exist_ok=True)
-    for old_png in snap_dir.glob("*.png"):
+    for old_png in snap_dir.rglob("*.png"):
         old_png.unlink()
 
     tmp_cfg = Path("/tmp/mame_technocop_cfg")

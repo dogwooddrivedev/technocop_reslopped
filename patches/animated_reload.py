@@ -50,7 +50,8 @@ DESCRIPTION = (
 
 # Tunable constants
 MAGNUM_MAG_SIZE = 10   # Shots per magazine before reload (vanilla: 10)
-RELOAD_TICKS = 12      # Total $FF179C ticks (2 ticks for 10th shot + 10 ticks = 0.67s anim)
+RELOAD_ANIM_TICKS = 10 # 10-tick (0.67s) animated reload after 10th shot finishes
+RELOAD_INIT_TICKS = RELOAD_ANIM_TICKS + 1  # Held at 11 while 10th shot finishes, then counts 10 -> 0
 USE_CUSTOM_PSG_SFX = True  # True = custom 60 Hz SN76489 PSG "chk-chik!" on unused $C00011
 PSG_ATTEN_OFFSET = 7       # +7 steps = -14 dB (20.0% of max)
 RELOAD_SFX_INSERT = 0x1D   # Fallback Z80 SFX (when USE_CUSTOM_PSG_SFX is False)
@@ -190,8 +191,8 @@ def _pack_table(entries: list[tuple[int, int, int]]) -> bytes:
 def apply(rom: RomImage) -> None:
     if not (1 <= MAGNUM_MAG_SIZE <= 0xFFFF):
         raise ValueError(f"MAGNUM_MAG_SIZE must be 1..65535, got {MAGNUM_MAG_SIZE}")
-    if RELOAD_TICKS < 11:
-        raise ValueError(f"RELOAD_TICKS must be >= 11 for the 10-tick animation, got {RELOAD_TICKS}")
+    if RELOAD_ANIM_TICKS != 10:
+        raise ValueError(f"RELOAD_ANIM_TICKS must be 10 to match reload tables, got {RELOAD_ANIM_TICKS}")
 
     # Guard against accidentally enabling both no_reload and animated_reload
     if bytes(rom.data[0x02F0E0:0x02F0E6]) != bytes.fromhex("537900FF17A0"):
@@ -203,11 +204,15 @@ def apply(rom: RomImage) -> None:
     # Check if shoot_while_walking's composite renderer is installed at $0336A0
     has_walk_composite = bytes(rom.data[0x0336A0:0x0336A6]) != bytes.fromhex("4EB900030DDA")
 
+    # Expose config on `rom` so downstream HUD patches (e.g. magnum_ammo_meter) stay in sync
+    rom.magnum_mag_size = MAGNUM_MAG_SIZE        # type: ignore[attr-defined]
+    rom.reload_anim_ticks = RELOAD_ANIM_TICKS    # type: ignore[attr-defined]
+
     # 1. Update magazine size & reload duration immediates
     rom.write_u16(0x028D7A, MAGNUM_MAG_SIZE, expected=0x000A)
     rom.write_u16(0x02AEC0, MAGNUM_MAG_SIZE, expected=0x000A)
     rom.write_u16(0x02F0EC, MAGNUM_MAG_SIZE, expected=0x000A)
-    rom.write_u16(0x02F0F4, RELOAD_TICKS, expected=0x0014)
+    rom.write_u16(0x02F0F4, RELOAD_INIT_TICKS, expected=0x0014)
 
     # 2. Allocate the 6 animation lookup tables in free ROM space (6 * 60 = 360 bytes)
     tbl_stand_r = rom.alloc(60, align=2)
@@ -260,6 +265,20 @@ def apply(rom: RomImage) -> None:
     reload_tick_hook = rom.alloc_asm(f"""
         tst.w   0x00FF179C.l
         beq.w   .done
+
+        /* Hold $FF179C at RELOAD_INIT_TICKS (11) while the 10th shot (or queued 9th+10th)
+           is still drawing/firing so all 10 reload frames always play in full.
+           Bypass hold if player is dying ($FF2552 != 0) so reload never stalls on death. */
+        tst.w   0x00FF2552.l
+        bne.b   .dec_reload
+        tst.w   0x00FF2540.l
+        bne.w   .done
+        tst.w   0x00FF2542.l
+        bne.w   .done
+        tst.w   0x00FF258C.l
+        bne.w   .done
+
+    .dec_reload:
         subq.w  #1, 0x00FF179C.l
         bne.b   .still_reloading
 
@@ -270,10 +289,8 @@ def apply(rom: RomImage) -> None:
         jmp     0x00033596.l
 
     .still_reloading:
-        /* Once the 10th shot finishes ($FF2542 == 0), release shoot/holster locks
-           so the player can freely walk, duck, or dive-roll during the reload. */
-        tst.w   0x00FF2542.l
-        bne.b   .done
+        /* Release shoot/holster locks so the player can freely walk, duck,
+           or dive-roll during the reload animation. */
         tst.w   0x00FF253E.l
         beq.b   .clear_locks
         move.w  #4, 0x00FF251A.l

@@ -3,7 +3,7 @@
 > **Handoff rule:** Always keep this file current before ending a session or switching milestones so any agent can pick up immediately. See `AGENTS.md` for the Mandatory Task Completion Checklist.
 
 ## Current Phase
-**Phase 2: Reverse Engineering & First Patches (On-Foot Controls Mapped)**
+**Phase 3: Polish, Cleanup & Stock ROM Bugfixes**
 
 ## Environment & Tooling
 - **Base ROM:** `Technocop (USA).md` — Verified clean (512 KB, CRC32 `7459AD06`, Checksum `0xCA06` MATCH). **Strictly read-only.**
@@ -15,12 +15,16 @@
 - **Skills Installed:**
   - `.agents/skills/mame-verify/SKILL.md`
   - `.agents/skills/rom-patch-build/SKILL.md`
+  - `.agents/skills/m68k-re/SKILL.md`
   - `.agents/skills/commit-and-push/SKILL.md`
-  - *(Planned once proven: `.agents/skills/m68k-re/SKILL.md`)*
 
 ## Current Build
-- `build/Technocop-Reslopped.md` — **13 patches applied** (`snappy_hold_duck`, `snappy_shoot`, `tighter_scroll_deadzone`, `shoot_while_walking`, `animated_reload`, `realtime_mission_timer`, `unlimited_stamina`, `driving_arrival_polish`, `driving_start_polish`, `dedicated_weapon_buttons`, `onfoot_start_hint`, `duck_under_throws`, `damage_feedback`; `no_reload` preserved as an instant quick-switch via `python3 tools/build.py --reload-mode unlimited` or `patches/manifest.py`), 1 MB expanded (`1,048,576` bytes), checksum `0x601A`, CRC32 `0x139C52E0`, IPS `3,817` bytes. Verified passing via `python3 tools/build.py --verify` (`dedicated_weapon_buttons` now suppresses vanilla's Magnum muzzle flash & gunshot SFX `#$12` on Net Gun shots and plays a custom 60 Hz SN76489 PSG `"THWIP!"` via shared `tools/psg_sfx.py` at `$FF0068`).
-- **Tooling fix:** Extracted shared pointer-based 60 Hz PSG SFX player into `tools/psg_sfx.py` (used by `animated_reload` and `dedicated_weapon_buttons`); added `-keyboardprovider none -mouseprovider none -joystickprovider none` to `tools/verify.py` so headless MAME ignores host input events.
+- `build/Technocop-Reslopped.md` — **14 patches applied** (`snappy_hold_duck`, `snappy_shoot`, `tighter_scroll_deadzone`, `shoot_while_walking`, `animated_reload`, `realtime_mission_timer`, `unlimited_stamina`, `magnum_ammo_meter`, `driving_arrival_polish`, `driving_start_polish`, `dedicated_weapon_buttons`, `onfoot_start_hint`, `duck_under_throws`, `damage_feedback`; `no_reload` preserved as an instant quick-switch via `python3 tools/build.py --reload-mode unlimited` or `patches/manifest.py`), 1 MB expanded (`1,048,576` bytes), checksum `0x1CC1`, CRC32 `0x0F83A267`, IPS `4,111` bytes. Verified passing via `python3 tools/build.py --verify` + 32-combo build matrix + targeted headless MAME Pass A behavioral suite.
+- **Pass B & Pass A Cleanup Completed (2026-12-16):**
+  - Relocated `RAM_PSG_SFX_PTR` from `$FF0068` (clobbered by intro starfield `$034420` after Game Over!) to `$FF2640` and added `$032E3E` reset PSG mute in `tools/psg_sfx.py`.
+  - Cleared `damage_feedback` scratch RAM (`$FF0048`/`$FF004C`) on on-foot init (`$02AA10`) and `driving_start_polish` hint-layout bit on driving start (`$028D4C`).
+  - Fixed `animated_reload` queued-10th-shot timer hold (`$FF179C = 11` held until `$FF2540`/`$FF2542`/`$FF258C == 0`), `onfoot_start_hint` full register saves, `snappy_hold_duck` vestigial `$02EA38` write, `dedicated_weapon_buttons` crouched/reloading C guard, and `magnum_ammo_meter` config decoupling.
+  - Cleaned `tools/rom_lib.py` (bounds checks, dead attr), `tools/build.py`, `tools/verify.py` (recursive PNG cleanup), docs/comments, `build/sfx_dump/`, `build/verify_snaps/genesis/`, and stale `remotes/public/main`; extracted `.agents/skills/m68k-re/SKILL.md`.
 
 ## Active Backlog (High-Level)
 - [x] Capture initial playtest notes in [docs/DESIGN.md](docs/DESIGN.md).
@@ -37,7 +41,9 @@
   - [x] Driving arrival, distance-to-crime, & auto-pullover state machine (`$0256E0`, `$0272FE`, `$029B12`, `$0279F0`/`$FF17C8`, `$029052`/`$FF166A`/`$FF1668`, `$028F5E`/`$FF174C`)
   - [x] On-foot player damage, death collapse, and enemy projectile/throw collision (`$02F972`/`$FF25AE`, `$02F89E`/`$FF254E`/`$FF2550`/`$FF2552`, `$02DEBA`/`$02E070`/`$FF290C`, `$02D084`)
 - [x] Implement & verify first batch of modular patches in `patches/` targeting all baseline playtest notes in [docs/DESIGN.md](docs/DESIGN.md).
-- [ ] Extract proven 68k reverse-engineering workflow into `.agents/skills/m68k-re/SKILL.md`.
+- [x] Extract proven 68k reverse-engineering workflow into `.agents/skills/m68k-re/SKILL.md`.
+- [x] Complete full debug/clean-up audit: Pass B (docs/skills/workspace) & Pass A (patch safety & tooling hygiene) — see temporary tracker [docs/AUDIT_TODO.md](docs/AUDIT_TODO.md).
+- [ ] **NEXT:** Pass C — implement stock ROM bugfix patch(es) (`onfoot_bugfixes.py`, `driving_bugfixes.py`) from [docs/AUDIT_TODO.md](docs/AUDIT_TODO.md), then delete `docs/AUDIT_TODO.md`.
 
 ## Latest Playtest Feedback
 - **2026-12-16 (Playtest 8 — `dedicated_weapon_buttons` Net SFX):** User noticed pressing C played the Magnum gunshot SFX (vanilla `$02F4EA..$02F50A` reused muzzle flash + SFX `#$12` for both weapons) and requested no muzzle flash + a `"THWIP!"` SFX. Implemented & verified in MAME.
@@ -58,10 +64,10 @@
 ## Meta-Review Log
 - **2026-12-13:** Initial workspace structure, `AGENTS.md`, `STATUS.md`, `docs/`, verification harness, modular build pipeline, and first two skills (`mame-verify`, `rom-patch-build`) created and verified. Added Mandatory Task Completion Checklist to `AGENTS.md` and `docs/PROCESS.md`.
 - **2026-12-13 (Setup review):** Installed `m68k-elf-binutils`, added `assemble_m68k()` / `alloc_asm()` / `write_asm()` + `capstone` helper and IPS RLE compression in `tools/rom_lib.py`, added `--watch-changes` / `--watch-range` and CPU+RAM freeze detection in `tools/mame_verify.lua`, ignored interactive MAME `cfg/`/`nvram/`, and initialized git repo.
-- **Next scheduled review:** After our first end-to-end patch + playtest cycle (or after ~3 fixes).
+- **2026-12-16 (Full debug/cleanup audit & meta-review):** Completed Passes B & A (docs/MEMORY_MAP/comments/workspace cleanup, extracted `.agents/skills/m68k-re/SKILL.md`, fixed critical Game Over starfield `$FF0068` PSG bug by moving to `$FF2640` + `$032E3E` mute, fixed reload double-tap hold, scratch RAM init clears, register saves, and tooling hygiene). Remaining Pass C stock ROM bugfixes tracked in temporary [docs/AUDIT_TODO.md](docs/AUDIT_TODO.md).
+- **Next scheduled review:** After Pass C stock ROM bugfixes and next playtest cycle.
 
 ## Next Up (For Incoming Agent)
-1. Get playtest feedback on `animated_reload` (10-round mag, 0.67s animated reload + SFX while standing/walking/crouched, vs. quick-switching back to `no_reload` unlimited shooting), plus remaining un-playtested patches (`onfoot_start_hint`, `dedicated_weapon_buttons`, driving timer durations, `shoot_while_walking`, `realtime_mission_timer`, `unlimited_stamina`).
-2. **Meta-review due now (14 patches completed):** Review `AGENTS.md`, `STATUS.md`, `docs/PROCESS.md`, and extract proven 68k RE workflow into `.agents/skills/m68k-re/SKILL.md`.
-3. Optional playtest QoL: add `tools/play.py --stage1` fast-boot MAME launcher if desired.
-4. Remember to complete the **Mandatory Task Completion Checklist** in [AGENTS.md](AGENTS.md) before finishing!
+1. **Pass C (Stock ROM Bugfixes):** Confirm scope with user and implement stock ROM bugfix patch(es) tracked in [docs/AUDIT_TODO.md](docs/AUDIT_TODO.md) (`onfoot_bugfixes.py` and `driving_bugfixes.py`), verify in headless MAME, then delete temporary `docs/AUDIT_TODO.md`.
+2. Get playtest feedback on `magnum_ammo_meter`, `dedicated_weapon_buttons` (Net Gun no-flash + PSG `"THWIP!"`), `onfoot_start_hint`, driving timer durations, `shoot_while_walking`, `realtime_mission_timer`, and `unlimited_stamina`.
+3. Remember to complete the **Mandatory Task Completion Checklist** in [AGENTS.md](AGENTS.md) before finishing!

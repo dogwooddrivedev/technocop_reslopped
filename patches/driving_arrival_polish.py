@@ -11,7 +11,7 @@ Fixes four vanilla issues at the end of every driving stage:
        and clears `$FF1774` (tenths) to 0. Combined with the look-ahead sentinel firing
        ~204 Z-units early and `$027B9E` freezing distance immediately, Stage 1 froze at
        0.4 miles (and later stages at 0.7–1.2 miles).
-     - We calibrate initial `(miles, tenths)` at `$02572C` to `(raw_Z - 120) / 15`
+     - We calibrate initial `(miles, tenths)` at `$02572C` to `(raw_Z - 180) / 15`
        (initializing `$FF17BA = $000F0000` so the first tick doesn't underflow), keep
        the distance ticker & HUD redraw live during the lead-in (`$FF17C8 > $96`)
        while still freezing the mission timer, and clamp `$027C48` at `0.0` instead of

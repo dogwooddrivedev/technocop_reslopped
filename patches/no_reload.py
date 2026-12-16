@@ -46,6 +46,7 @@ def apply(rom: RomImage) -> None:
     else:
         if not (1 <= MAGNUM_MAG_SIZE <= 0xFFFF):
             raise ValueError(f"MAGNUM_MAG_SIZE must be 1..65535 or None, got {MAGNUM_MAG_SIZE}")
+        rom.magnum_mag_size = MAGNUM_MAG_SIZE  # type: ignore[attr-defined]
         rom.write_u16(0x028D7A, MAGNUM_MAG_SIZE, expected=0x000A)
         rom.write_u16(0x02AEC0, MAGNUM_MAG_SIZE, expected=0x000A)
         rom.write_u16(0x02F0EC, MAGNUM_MAG_SIZE, expected=0x000A)

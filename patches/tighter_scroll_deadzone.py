@@ -32,7 +32,7 @@ Cross-references: docs/MEMORY_MAP.md ($02E6F0, $02EE8C, $FF0028, $FF002A, $FF176
 from tools.rom_lib import RomImage
 
 NAME = "Tighter Scroll Deadzone"
-DESCRIPTION = "Tightens the on-foot horizontal camera deadzone from ~50% to ~25% of the screen for much better forward visibility."
+DESCRIPTION = "Tightens and re-centers the on-foot horizontal camera deadzone to 145..147 (~±14 px around screen center) with a far-left edge fallback."
 
 # Tunable thresholds (symmetric around true visual screen center player_x = 146 = 0x0092)
 # Vanilla: LEFT = 90 (0x005A), RIGHT = 180 (0x00B4)

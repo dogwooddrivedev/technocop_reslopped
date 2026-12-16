@@ -31,6 +31,7 @@
 | `$FF0028` | word | `scroll_left_tiles` | `[verified]` | On-foot horizontal scroll column counter (incremented in `$02E796` / decremented in `$02E736`); when `0` alongside `$FF002A` and `$FF25AC`, `$02E6F0` blocks further left scrolling |
 | `$FF002A` | word | `scroll_left_ext` | `[verified]` | Secondary left-scroll guard checked alongside `$FF0028` and `$FF25AC` in `$02E6F0` |
 | `$FF0032` | word | `driving_overlay_timer` | `[verified]` | 48-tile hardware sprite overlay countdown (15 FPS ticks, VRAM `$F120` / tiles `$789..$7B8`). Used by driving (`$028C78`, palette 3) and reused on-foot by `onfoot_start_hint` (`$033412`/`$03356A`, palette 0) |
+| `$FF0046` | word | `psg_sfx_pos` | `[verified]` | Unused low-RAM word repurposed by `animated_reload`'s 60 Hz SN76489 PSG SFX player (`0` = idle; `1..N` = byte offset + 1 into PSG script stream, ticked from VBlank `$00036A`) |
 | `$FF0048` | word | `hurt_knockback_state` | `[verified]` | Unused low-RAM word repurposed by `damage_feedback` (high byte `$FF0048` = remaining knockback ticks; low byte `$FF0049` = push direction `$04` Left / `$08` Right) |
 | `$FF004A` | word | `driving_start_flags` | `[verified]` | Unused low-RAM word repurposed by `driving_start_polish` (`$FF004B` bit 0 = auto-accel to 30 MPH active, bit 1 = 3×16 control hint overlay active) |
 | `$FF004C` | word | `hurt_iframe_timer` | `[verified]` | Unused low-RAM word repurposed by `damage_feedback` (remaining invulnerability & 7.5 Hz sprite-blink ticks at 15 FPS) |
@@ -135,6 +136,7 @@
 | `$02A4A2` | `master_mission_table` | `[verified]` | 8 bytes/entry, 1-indexed by `$FF1734 = 1..11` (`+0..3` road ptr, `+4` driving min, `+5` on-foot min, `+6..+7` unused `0x00` in vanilla). Only referenced at `$0256E2` (driving) & `$02AA56` (on-foot). On-foot vanilla mins (`1..11`): `4, 5, 5, 6, 5, 3, 8, 5, 8, 7, 9`; Driving mins: `6, 6, 6, 6, 6, 6, 6, 7, 8, 9, 9` |
 | `$02A846` | `driving_upgrade_banners` | `[verified]` | 4 × 48-byte (2 lines × 24 chars) uppercase strings for car upgrade awards (`DUAL STAGE TURBO CHARGER`, `HYDRAULIC WHEEL RAMS`, `RAPID FIRE 20MM CANNON`, `FIVE NUKE'EM EXPLOSIVES`) |
 | `$02A932` | `rng_next` | `[verified]` | LFSR PRNG updating `$FF16EE`, returns random byte replicated across `d0` |
+| `$02A960` | `play_sfx` | `[verified]` | Plays Z80 SFX ID in `d0` (jumps to `$025312`). Confirmed on-foot IDs: `#$0A` death, `#$0B` dive-roll, `#$0C` hurt grunt, `#$12` Magnum gunshot, `#$14` footstep, `#$15` enemy gunshot, `#$16` item pickup chime, `#$1D` crisp percussive "ch", `#$1E` sharp metallic "chik" |
 | `$02AA5A` | `onfoot_mission_timer_init` | `[verified]` | Reads `$02A4A2[$FF1734 * 8 + 5]` -> `$FF1778` (minutes) and clears `$FF177A` (seconds) at `$02AA6E` |
 | `$02AEBE` | `onfoot_magnum_init` | `[verified]` | Initializes `$FF17A0 = 10` (`$0A`) on entering on-foot stage (`$02AF54` initializes `$FF179E = 5`) |
 | `$02B072` | `onfoot_draw_health_bar` | `[verified]` | Redraws on-foot HUD health bar from `$FF25AE >> 1` (max `$48` = 72 px) |
@@ -172,15 +174,17 @@
 | `$030F10` | `crouch_frame_table_left` | `[verified]` | 4 entries × 6 bytes `(sprite_id, dx, dy)`: `($38,-7,+2)`, `($39,-7,+5)`, `($3A,-5,+7)`, `($3B,-8,+8)` |
 | `$030F28` | `crouch_frame_table_right` | `[verified]` | 4 entries × 6 bytes `(sprite_id, dx, dy)`: `($33,-7,+2)`, `($34,-7,+5)`, `($35,-5,+7)`, `($36,-5,+8)` |
 | `$031014` | `walk_wall_mask_table` | `[verified]` | 4-word input mask indexed by `($FF257A \| $FF257C) & 3` to block walking into walls/doors |
+| `$03102C` | `shoot_sprite_tables` | `[verified]` | 6-byte `(sid, dx, dy)` tables for standing/crouched draw & fire: Stand Draw R `$03102C` (`$13/$12/$11`), Crouch Draw R `$031044` (`$37..$33`), Stand Fire R `$031068` (`$15/$14`), Crouch Fire R `$03107A` (`$17/$16`), Stand Draw L `$0310D8` (`$1B/$1A/$19`), Crouch Draw L `$0310F0` (`$3C..$38`), Stand Fire L `$031114` (`$1D/$1C`), Crouch Fire L `$031126` (`$1F/$1E`) |
 | `$032592` | `hud_str_reloading` | `[verified]` | 30-byte HUD ticker string (`\\\\\\\\\\RE\LOADING\\\\\\\\\\`); `$0325B2` is the 30-space clear string |
 | `$032732` | `suspect_briefing_table` | `[verified]` | 11 entries × 12 bytes (Missions 1–11 in order): Dan Butch, Dave Rock, Rob Krull, Bill Drune, Mike Metak, Kevin Zak, Bob Devio, Don John, Mike Grubb, Cam Davie, D.O.A. King Pin |
 | `$033188` | `driving_main_loop` | `[verified]` | Driving stage main loop; calls `$0279F0` -> `$027B9E` (driving timer) at `$03325E` and paces to 4 VBlanks/tick (15 FPS) via `$FF006C` at `$0332C2` |
 | `$0332DA` | `onfoot_level_init` | `[verified]` | Entry point for on-foot side-scroller from driving pull-over (`$0291E4`) |
 | `$033428` | `onfoot_main_loop` | `[verified]` | Main on-foot loop; paces ticks to 4 VBlanks (`$0334DE`: `addi.w #4, d0` -> `$FF006C`; spin-wait at `$0336FA`–`$033706`); ticks down `$FF179C` reload timer at `$033570`; renders queued player sprite `$FF0052` via `$0336A0` |
 | `$033C7E` | HV-Counter Frame Delay Loop | `[verified]` | Waits for `$C00008 == $E0` then `!= $E0`, decrements `$FF000A` until 0 (used during RazorSoft logo screen) |
-| `$065272` | `onfoot_sprite_ptr_table` | `[verified]` | Loaded into `$FF0084` at `$02ABE4`/`$02AD44`. Walk sprites `$00..$0F`: `[Piece 0=torso y=0, Piece 1=legs y=32]`. Stand shoot `$14/$15/$1C/$1D`: `[Piece 0=static legs y=30, Piece 1=torso y=0/1, Piece 2=gun arm y=8/4]` |
+| `$065272` | `onfoot_sprite_ptr_table` | `[verified]` | Loaded into `$FF0084` at `$02ABE4`/`$02AD44`. Walk sprites `$00..$0F`: `[Piece 0=torso y=0, Piece 1=legs y=32]`. Stand shoot/draw `$12/$13/$14/$15` (R) & `$1A/$1B/$1C/$1D` (L): `[Piece 0=static legs y=30, Piece 1=torso, Piece 2=gun arm]` (all composite cleanly over walking legs via `$0336A0`); `$11`/`$19` has 4×4 Piece 0 at `y=15` (standing still only) |
 | `$07F806` | `sprite_font_tiles` | `[verified]` | 50 × 32-byte 8×8 4bpp white-with-black-outline uppercase font tiles (`'A'`–`'r'`, pixel indices `[0, 11, 15]`; `'['`–`'d'` = `'0'`–`'9'`, `'q'`/`$71` = `'/'`), used by `$001378` for `"STAGE #"` and driving/on-foot overlays |
 
 ## Hardware / I/O Notes
 - Genesis Controller 1 data port: `$A10003` (control `$A10009`)
 - VDP Data: `$C00000`, VDP Control: `$C00004`
+- SN76489 PSG (`$C00011` on 68000 / `$7F11` on Z80): **100% unused** by Technocop's Z80 sound driver (driver uses YM2612 FM/DAC at `$4000` exclusively) — free for custom 68000-driven PSG tone/white-noise SFX with zero channel contention `[verified]`

@@ -33,6 +33,12 @@ OUT_MANIFEST = BUILD_DIR / "build_manifest.json"
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build patched Technocop ROM and IPS patch.")
     parser.add_argument("--verify", action="store_true", help="Run tools/verify.py after building")
+    parser.add_argument(
+        "--reload-mode",
+        choices=("animated", "unlimited"),
+        default=None,
+        help="Quickly override Magnum reload mode without editing patches/manifest.py",
+    )
     args = parser.parse_args()
 
     if not BASE_ROM.is_file():
@@ -56,6 +62,16 @@ def main() -> int:
     applied = []
     skipped = []
     for mod_name, enabled in manifest.PATCHES:
+        if args.reload_mode == "unlimited":
+            if mod_name == "no_reload":
+                enabled = True
+            elif mod_name == "animated_reload":
+                enabled = False
+        elif args.reload_mode == "animated":
+            if mod_name == "no_reload":
+                enabled = False
+            elif mod_name == "animated_reload":
+                enabled = True
         if not enabled:
             skipped.append(mod_name)
             continue

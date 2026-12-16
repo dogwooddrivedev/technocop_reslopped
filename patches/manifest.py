@@ -12,9 +12,11 @@ Each entry is (module_name, enabled):
 PATCHES: list[tuple[str, bool]] = [
     ("snappy_hold_duck", True),
     ("snappy_shoot", True),
-    ("no_reload", True),
+    # Magnum reload mode (mutually exclusive — flip these two booleans to switch instantly):
+    ("no_reload", False),         # Unlimited Magnum shooting (no reload)
     ("tighter_scroll_deadzone", True),
     ("shoot_while_walking", True),
+    ("animated_reload", True),    # 10-round Magnum mag with 0.67s animated reload + SFX (after shoot_while_walking)
     ("realtime_mission_timer", True),
     ("unlimited_stamina", True),
     ("driving_arrival_polish", True),

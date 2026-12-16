@@ -19,7 +19,7 @@
   - *(Planned once proven: `.agents/skills/m68k-re/SKILL.md`)*
 
 ## Current Build
-- `build/Technocop-Reslopped.md` — **13 patches applied** (`snappy_hold_duck`, `snappy_shoot`, `no_reload`, `tighter_scroll_deadzone`, `shoot_while_walking`, `realtime_mission_timer`, `unlimited_stamina`, `driving_arrival_polish`, `driving_start_polish`, `dedicated_weapon_buttons`, `onfoot_start_hint`, `duck_under_throws`, `damage_feedback`), 1 MB expanded (`1,048,576` bytes), checksum `0xCEA2`, CRC32 `0x2BE5D7D2`, IPS `2,690` bytes. Verified passing via `python3 tools/build.py --verify`; `damage_feedback` knockback tuned to `10` px (`2 × 5` px).
+- `build/Technocop-Reslopped.md` — **13 patches applied** (`snappy_hold_duck`, `snappy_shoot`, `tighter_scroll_deadzone`, `shoot_while_walking`, `animated_reload`, `realtime_mission_timer`, `unlimited_stamina`, `driving_arrival_polish`, `driving_start_polish`, `dedicated_weapon_buttons`, `onfoot_start_hint`, `duck_under_throws`, `damage_feedback`; `no_reload` preserved as an instant quick-switch via `python3 tools/build.py --reload-mode unlimited` or `patches/manifest.py`), 1 MB expanded (`1,048,576` bytes), checksum `0x72FA`, CRC32 `0x2EA3C3CC`, IPS `3,660` bytes. Verified passing via `python3 tools/build.py --verify` (`animated_reload` feet locked to `player_y + 47` + custom 60 Hz SN76489 PSG `"CHK-CHIK!"` reload SFX on unused `$C00011`, tuned to `PSG_ATTEN_OFFSET = 7` / -14 dB / 20% of max).
 - **Tooling fix:** Updated `assemble_m68k()` in `tools/rom_lib.py` to use a minimal linker script with `SUBALIGN(2)` so 2-byte-aligned 68000 origins (`4k+2`) never get padded with a leading `NOP` by `m68k-elf-ld`.
 
 ## Active Backlog (High-Level)
@@ -40,6 +40,7 @@
 - [ ] Extract proven 68k reverse-engineering workflow into `.agents/skills/m68k-re/SKILL.md`.
 
 ## Latest Playtest Feedback
+- **2026-12-16 (Playtest 7 — `animated_reload`):** User approved the 0.67s animated reload (feet locked to ground, run/duck support) and custom 60 Hz SN76489 PSG `"CHK-CHIK!"` SFX tuned to 20% volume (`PSG_ATTEN_OFFSET = 7`, -14 dB); `no_reload` kept as instant quick-switch (`--reload-mode unlimited`).
 - **2026-12-16 (Playtest 6 — `duck_under_throws` + `damage_feedback`):** User approved both fixes overall and requested reducing knockback to `10` px (tuned to `2 × 5` px).
 - **2026-12-15 (Playtest 5 — `driving_start_polish`):** User approved the 30 MPH auto-accel + 3-line control hint overlay (`UP TO ACCELERATE / DOWN TO BRAKE / B TO FIRE CANNON`) and requested dedicated on-foot weapon buttons (B = Magnum, C = Net Gun).
 - **2026-12-15 (Playtest 4 — `tighter_scroll_deadzone`):** User approved the super-tight centered deadzone (`145..147` / `$91..$93`, ±16 px around true screen center) with the far-left map edge fallback.
@@ -59,9 +60,7 @@
 - **Next scheduled review:** After our first end-to-end patch + playtest cycle (or after ~3 fixes).
 
 ## Next Up (For Incoming Agent)
-1. Get playtest feedback on `damage_feedback` (hurt SFX, 7.5 Hz sprite blink, 0.80s i-frames, 18 px knockback), `duck_under_throws` (flat non-explosive throws + crouched ready-stance hurtbox), `onfoot_start_hint`, `dedicated_weapon_buttons`, driving timer durations (`1:15`–`1:45` real time), `shoot_while_walking`, `realtime_mission_timer` (on-foot), and `unlimited_stamina`.
-2. **Future tuning noted:**
-   - Revisit Magnum reloading with animation/SFX as an optional mode vs. unlimited shooting.
-3. **Meta-review due now (13 fixes completed):** Review `AGENTS.md`, `STATUS.md`, `docs/PROCESS.md`, and extract proven 68k RE workflow into `.agents/skills/m68k-re/SKILL.md`.
-4. Optional playtest QoL: add `tools/play.py --stage1` fast-boot MAME launcher if desired.
-5. Remember to complete the **Mandatory Task Completion Checklist** in [AGENTS.md](AGENTS.md) before finishing!
+1. Get playtest feedback on `animated_reload` (10-round mag, 0.67s animated reload + SFX while standing/walking/crouched, vs. quick-switching back to `no_reload` unlimited shooting), plus remaining un-playtested patches (`onfoot_start_hint`, `dedicated_weapon_buttons`, driving timer durations, `shoot_while_walking`, `realtime_mission_timer`, `unlimited_stamina`).
+2. **Meta-review due now (14 patches completed):** Review `AGENTS.md`, `STATUS.md`, `docs/PROCESS.md`, and extract proven 68k RE workflow into `.agents/skills/m68k-re/SKILL.md`.
+3. Optional playtest QoL: add `tools/play.py --stage1` fast-boot MAME launcher if desired.
+4. Remember to complete the **Mandatory Task Completion Checklist** in [AGENTS.md](AGENTS.md) before finishing!

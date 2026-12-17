@@ -111,10 +111,12 @@
 | `$FF25AC` | word | `scroll_left_override` | `[verified]` | Override flag allowing `$02E6F0` to scroll left even when `$FF0028 == 0` and `$FF002A == 0` |
 | `$FF25AE` | word | `player_health` | `[verified]` | On-foot health (`0..$90` = `0..144`; HUD bar at `$02B072` draws `health >> 1`, max `$48` = 72 px) |
 | `$FF261A` | word | `onfoot_rng_word` | `[verified]` | Per-tick RNG word written by `$02DE12` (`$02A932`); bit 3 (`$08`) gives enemy projectiles `dy = 1` downward drift at `$02DF28` |
-| `$FF2628` | word | `player_lives` | `[verified]` | Player lives (`0..5`; initialized to `5` at `$032ED4`, decremented on lethal hit at `$02F990`; rendered as the 5 red rectangles below the suspect portrait at `$02F84C` via VRAM `$FB02` tiles `$86AD` lit / `$86AE` dark) |
+| `$FF2624` | word | `pickup_count` | `[verified]` | Number of 6-byte `(type, map_ptr)` entries stored in `$FF2BAC` (`$02E020`); capped at `40` by `onfoot_bugfixes` so entries cannot overflow into `$FF2C9C` (VBlank PCM audio mixer) |
+| `$FF2628` | word | `player_lives` | `[verified]` | Player lives (`0..5`; initialized to `5` at `$032ED4`, decremented on lethal hit at `$02F990`; rendered as the 5 red rectangles below the suspect portrait at `$02F84C` via VRAM `$FB02` tiles `$86AD` lit / `$86AE` dark; stock `$02F850` had `moveq #4, d4` typo fixed to `0` by `onfoot_bugfixes`) |
 | `$FF2640` | long | `psg_sfx_ptr` | `[verified]` | Unused scalar-block longword (`$FF2640..$FF2643`, outside intro starfield `$FF0010..$FF060F`, cleared on boot/restart/starfield-exit) repurposed by `tools/psg_sfx.py` (`0` = idle, non-zero = ROM pointer to next 60 Hz SN76489 PSG frame; muted & cleared at `$032E3E`) |
 | `$FF264C` | word | `onfoot_timer_subtick` | `[verified]` | On-foot timer sub-second divider at `$02FA0C`; vanilla reloads to `4` (`$02FA16`) -> 5 ticks × 4 VBlanks = **20 frames/sec (3× real time, 20s per displayed minute)**. Reloading to `14` (`$000E`) gives exact 60 frames = 1.000s NTSC |
 | `$FF2870` | word[8] | `enemy_proj_active` | `[verified]` | Active flags for 8 enemy projectile/thrown-object slots paired with `$FF290C` (`8 × 32B`: `+$12`=`dy`, `+$14`=`accum_y_drop`, `+$1C`=explosion timer, `+$1E`=arc/gravity flag) |
+| `$FF2BAC` | byte[240] | `collected_pickups` | `[verified]` | 6-byte `(type, map_ptr)` log of collected pickups / triggered landmines appended by `$02E020` (40 entries max before colliding with `$FF2C9C` PCM audio state) |
 
 ## ROM Routines & Data Tables (`$000000`–`$07FFFF`)
 
@@ -162,9 +164,11 @@
 | `$02B1EC` | `hud_print_ticker` | `[verified]` | Renders 30-char HUD status string from `a6` into `$FF8C12` buffer (used for `"RELOADING"` at `$032592` and blank clear at `$0325B2`) |
 | `$02B8C6` | `onfoot_scroll_update` | `[verified]` | Checks Left (`bit 2`) / Right (`bit 3`) in `$FF2546` and calls `$02E6F0` (`scroll_left`) or `$02E776` (`scroll_right`) using `$FF2514` |
 | `$02C43A` | `enemy_wounded_cooldown` | `[verified]` | Non-boss wounded behavior *(stock bug: `$02C456` runs `lsr.b #1, $f(a1)` every tick, zeroing attack cooldown mask in 4 ticks)* |
+| `$02D022` | `enemy_attack2_crouch` | `[verified]` | Enemy attack type 2 (`$18` damage) crouch check; vanilla checks only `$FF251A` (forgetting `$FF253E` crouch-shoot; fixed in `onfoot_bugfixes`) |
 | `$02D084` | `player_take_damage_standing` | `[verified]` | Wrapper around `$02F972` used by enemy gunshots (`$02D0F8`, `$02D188`); skips damage when crouched (`$FF251A == 4`) or crouch-shooting (`$FF253E != 0 && $FF2542 != 0 && $FF2540 == 0`) |
 | `$02DDF4` | `onfoot_tick_counters` | `[verified]` | Called once per 15 FPS tick at `$0336C2`; flips `$FF1720` (`onfoot_odd_tick`) and advances `$FF25E0` (`0..31`) |
 | `$02DEBA` | `enemy_spawn_projectile` | `[verified]` | Spawns enemy projectile/thrown object (`d0` = type `0..5` from `$031A82`) into `$FF2870`/`$FF290C`. Type `3` sets `+$1E = 1` (lobbed grenade/arc). 50% RNG (`$FF261A & 8` at `$02DF28`) sets `+$12 = 1` (1 px/2-tick downward drift) |
+| `$02E020` | `record_pickup_or_mine` | `[verified]` | Appends 6-byte `(d0, d1)` to `$FF2BAC` using `$FF2624` *(stock bug: unbounded, overflows into `$FF2C9C` past 40 entries; capped in `onfoot_bugfixes`)* |
 | `$02E070` | `enemy_projectiles_update` | `[verified]` | Updates active `$FF290C` projectiles. Crouch check at `$02E166` -> `$02E1C2` (`cmpi.w #$2, $14(a1)`) only avoids projectiles whose accumulated Y drop `+$14 < 2`. Explosions (`$02E23E`, `+$1C == 3`) deal `$47` damage *(stock bugs at `$02E274`: missing `ext.l` on `d0..d3` before 32-bit `$026B8C` and no `$FF2552`/`$FF251E`/`$FF256C` guards)* |
 | `$02E6F0` | `scroll_left` / `$02E776` `scroll_right` | `[verified]` | Scrolls on-foot playfield/camera by `$FF2514` pixels (safe no-op when `$FF2514 == 0`) |
 | `$02E7CC` | `onfoot_player_update` | `[verified]` | Main on-foot player state/input/render dispatcher called from `$0335CA` |

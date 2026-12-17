@@ -60,6 +60,9 @@ def apply(rom: RomImage) -> None:
     kb_left_word = (KNOCKBACK_TICKS << 8) | 0x04
     kb_right_word = (KNOCKBACK_TICKS << 8) | 0x08
 
+    # Expose i-frame timer so later patches (e.g. onfoot_bugfixes respawn i-frames) can reuse it
+    rom.hurt_iframes_ram = RAM_IFRAMES  # type: ignore[attr-defined]
+
     # 1. Entry i-frames gate at $02F972 (replaces 6-byte `tst.w $ff2522.l`)
     damage_entry_hook = rom.alloc_asm(f"""
         tst.w   0x00FF2522.l

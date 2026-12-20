@@ -3,8 +3,9 @@
 tools/build.py — Build Technocop-Reslopped ROM and IPS patch from modular patches/.
 
 Usage:
-    python3 tools/build.py              # Build ROM + IPS into build/
-    python3 tools/build.py --verify     # Build, then run headless MAME verification
+    python3 tools/build.py                          # Build ROM + IPS into build/
+    python3 tools/build.py --verify                 # Build, then run headless MAME verification
+    python3 tools/build.py --reload-mode unlimited  # Quick-switch Magnum reload mode (animated|unlimited)
 """
 
 from __future__ import annotations

@@ -14,6 +14,8 @@ Rework the Sega Genesis game **Technocop (USA)** into a genuinely fun, responsiv
 4. Follow [docs/PROCESS.md](docs/PROCESS.md) and use the project skills in `.agents/skills/`:
    - `mame-verify` — headless MAME verification, input injection, RAM watching, and snapshots
    - `rom-patch-build` — authoring modular patches in `patches/` and building via `tools/build.py`
+   - `m68k-re` — 68000 disassembly, ROM/RAM cross-referencing, and hook safety checks
+   - `commit-and-push` — anonymized commit and push workflow
 
 ## Golden Rules
 1. **Never modify `Technocop (USA).md`.** Treat the base ROM as strictly read-only.

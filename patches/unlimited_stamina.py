@@ -19,6 +19,8 @@ Patch:
   1. NOP $02ED40..$02ED56 so dive-roll never checks or subtracts stamina.
   2. Replace $02F942..$02F95E regen logic with `move.w #$26, $ff2576.l; rts`
      so the HUD stamina bar starts full on tick 0 and stays full.
+
+Cross-references: docs/MEMORY_MAP.md ($02ED04, $02F91C, $FF1720, $FF2576).
 """
 
 from tools.rom_lib import RomImage

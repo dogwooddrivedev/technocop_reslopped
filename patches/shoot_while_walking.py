@@ -19,9 +19,9 @@ Patched behavior (standing shots only; crouched shooting & elevators are untouch
        immediately and jumps to $02EAD0 so the player can duck or dive-roll without waiting.
      - Otherwise, if an unblocked Left/Right direction is held (wall-checked via $031014 and
        $FF257A | $FF257C), syncs facing & L/R shoot pointers ($FF254C/$FF2528), updates
-       $FF2514 (scroll delta) and $FF1764 (player_x) using the exact walk scroll deadzone
-       ($5A/$B4), advances walk cycle $FF253A + footstep SFX #$14, and tags `d5` with
-       `$8000 | (walk_sid << 8)`.
+       $FF2514 (scroll delta) and $FF1764 (player_x) using `tighter_scroll_deadzone`'s
+       shared helper (or vanilla $5A/$B4 if disabled), advances walk cycle $FF253A +
+       footstep SFX #$14, and tags `d5` with `$8000 | (walk_sid << 8)`.
   3. $02F4C0 (`queue_shoot_sprite_hook`): ORs `d5` into `d0` before $030DFE so $FF0052 carries
      the composite tag `$8000 | (walk_sid << 8) | shoot_sid` (zero extra RAM needed).
   4. $02F5A6 (`stand_holster_hook`): If Left/Right/Down/A is held when entering standing

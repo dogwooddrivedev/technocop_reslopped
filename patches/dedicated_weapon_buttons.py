@@ -18,13 +18,13 @@ What this patch changes:
   2. Hooks `$02EA94`:
      - B pressed -> sets `$FF257E = 0` and jumps to `$02F052` (unless a net shot is
        currently mid-animation in `$FF2542`).
-     - C pressed -> if no shot is mid-animation (`$FF2542 == 0`), no net is in flight
-       (`$FF2580 == 0`), and net ammo remains (`$FF179E > 0`), sets `$FF257E = $FFFF`
-       and jumps to `$02F052`.
+     - C pressed -> if no shot is mid-animation (`$FF2542 == 0`), standing (`$FF251A == 0`),
+       not reloading (`$FF179C == 0`), no net is in flight (`$FF2580 == 0`), and net ammo
+       is non-zero (`$FF179E > 0`), sets `$FF257E = $FFFF` and jumps to `$02F052`.
   3. Optionally removes the 2.0s `"RELOADING"` lockout at `$02F0C0..$02F0D3`
      (`REMOVE_NET_LOCKOUT = True`) while keeping `$FF2580` (1 net in flight) and
-     `$FF179E` (5-shot ammo limit) intact, so you can follow up a net immediately
-     with the Magnum.
+     `$FF179E` (initialized to 5, never decremented in stock ROM) intact, so you can
+     follow up a net immediately with the Magnum.
   4. Hooks `$02F4EA..$02F50F` in `onfoot_shoot_fire`:
      - When firing Magnum (`$FF257E == 0`), draws the muzzle flash (`$030DDA`) and
        plays gunshot SFX `#$12` (`$02A960`) as usual.

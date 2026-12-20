@@ -30,6 +30,7 @@ PATCHES: list[tuple[str, bool]] = [
     # Stock-ROM bugfixes (keep after damage_feedback: respawn i-frames reuse its $FF004C timer)
     ("onfoot_bugfixes", True),
     ("driving_bugfixes", True),
-    # Title screen branding
+    # Title screen branding & options overlay (keep options_menu after title_reslopped)
     ("title_reslopped", True),
+    ("options_menu", True),
 ]

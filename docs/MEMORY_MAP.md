@@ -35,6 +35,8 @@
 | `$FF004A` | word | `driving_start_flags` | `[verified]` | Repurposed low-RAM word used by `driving_start_polish` (`$FF004B` bit 0 = auto-accel to 30 MPH active, bit 1 = 2-row control hint overlay active). Overwritten by intro starfield `$034420` (cleared at `$03460C`) |
 | `$FF004C` | word | `hurt_iframe_timer` | `[verified]` | Repurposed low-RAM word used by `damage_feedback` (remaining invulnerability & 7.5 Hz sprite-blink ticks at 15 FPS). Overwritten by intro starfield `$034420` (cleared at `$03460C`) |
 | `$FF0052` | word | `queued_player_sprite` | `[verified]` | Player `sprite_id` queued by `$030DFE` and rendered at `$0336A0` (`$FF0054` = X, `$FF0056` = Y); vanilla uses low byte `$00..$FF` |
+| `$FF0068` | word | `opt_time_limit` | `[verified]` | Unused low-RAM word repurposed by `options_menu` & `realtime_mission_timer` (`0`=Adjusted, `1`=Original, `2`=Off). Cleared to `0` by starfield exit `$03460C` before title screen; NOT cleared by post-title `$032E9E` (`$FF0090..$FF2E57`) or LZW decompression (`$FF2E5A..`) |
+| `$FF006A` | word | `opt_reload_mode` | `[verified]` | Unused low-RAM word repurposed by `options_menu` & `animated_reload` (`0`=Automatic, `1`=None). Same lifetime as `$FF0068` |
 | `$FF006C` | word | `onfoot_next_vblank` | `[verified]` | On-foot main loop sets `frame_counter + 4` (`$0334DE`) and spins until `$FF0000 >= $FF006C` -> **15 FPS (4 VBlanks/tick)** |
 | `$FF0072` | word | `sprite_attr_or_mask` | `[verified]` | Per-draw sprite attribute OR-mask cleared by `$00083C` (`draw_metasprite`) and OR'd into SAT tile attrs at `$0008FC` |
 | `$FF0074` | word | `sprite_y_anchor_mode` | `[verified]` | Metasprite vertical anchor flag checked in `$000886` (`0` = subtract full height, `1` = subtract 3/4 height, `$FF` = top-left / no Y shift) |
@@ -53,6 +55,7 @@
 | `$FF1666` | word | `driving_spinout_timer` | `[verified]` | Non-zero during crash/spin-out animation (`$0289AE`); blocks auto-pullover (`$029062`) and shows `"AUTOMOBILE HAS LOST CONTROL!!"` (`$032B24`) |
 | `$FF1668` | word | `driving_autobrake_flag` | `[verified]` | Set to `1` by `$029052` while auto-braking for pull-over (after locking input via `$FF0022 = 1`) |
 | `$FF166A` | word | `driving_pullover_ready` | `[verified]` | Set to `1` at `$027B8C` when `$FF17C8 == $46` (`"PULLING OVER NOW!"`); tells `$029052` to lock controls and auto-brake into `$FF174C` |
+| `$FF1684` | word | `driving_wheel_rams_flag` | `[verified]` | Non-zero once Hydraulic Wheel Rams upgrade is awarded (`$028E36`); checked in collision mass math (`$026A16..$026B58`) and wheel-ram spin anim (`$028750`) |
 | `$FF16CC` | word | `driving_road_base_z` | `[verified]` | Current loaded road segment base Z; `$0272FE` refills look-ahead buffer when `car_z - $20 > $FF16CC` |
 | `$FF16CE` | long | `driving_road_cursor` | `[verified]` | Pointer into current mission's road segment list; sentinel `$029B12` triggers `$FF16D2 = 1` and `$FF17C8 = $C8` at `$027340` |
 | `$FF16D2` | word | `driving_end_reached` | `[verified]` | Set to `1` once look-ahead road loader `$0272FE` hits end-of-road sentinel `$029B12` |
@@ -62,7 +65,7 @@
 | `$FF1734` | word | `mission_num` | `[verified]` | 1-indexed current mission number (`1..11`; initialized to `1` at `$032EBC`, final mission `11` = D.O.A. King Pin checked at `$02FD5A`) |
 | `$FF174C` | word | `driving_pullover_flag` | `[verified]` | Set by `$0290A6` once auto-brake slows `$FF163C < $32`; `$028F5E` runs 30-tick pull-over exit (`$FF1762` `0..$1E`) then jumps to `$0291D0` -> `$0332DA` (on-foot) |
 | `$FF1762` | word | `driving_pullover_timer` | `[verified]` | Counts `0..$1E` (30 ticks) during car pull-over exit sequence |
-| `$FF1764` | word | `player_x` | `[verified]` | On-foot player screen X coordinate (`0..319`, initialized to `$64` at `$02AA28`; screen center ≈ `$87` = 135 px; vanilla scroll deadzone thresholds `$5A..$B4` -> locked at `77..192`) |
+| `$FF1764` | word | `player_x` | `[verified]` | On-foot player screen X coordinate (`0..319`, initialized to `$64` at `$02AA28`; true visual screen center ≈ `$92` = 146 px for 32 px R / 24 px L walk sprites; vanilla scroll thresholds `$5A..$B4` -> locked at `77..192`) |
 | `$FF1766` | word | `player_y` | `[verified]` | On-foot player screen Y coordinate (initialized to `$44` at `$02AA30`) |
 | `$FF1774` | word | `driving_dist_tenths` | `[verified]` | Distance-to-crime tenths digit (`0..9`); cleared to `0` at `$025736`, decremented every `15` Z-units (`$000F0000`) at `$027C28` |
 | `$FF1776` | word | `driving_dist_miles` | `[verified]` | Distance-to-crime whole miles (`floor(total_Z / 150)` at `$02572C`, e.g. `20` on Stage 1); freezes as soon as `$FF17C8 != 0` |
@@ -70,7 +73,7 @@
 | `$FF177A` | word | `timer_seconds` | `[verified]` | Shared HUD timer seconds (`0..59`); cleared on mission start, wraps `0 -> 59` while decrementing `$FF1778` |
 | `$FF1782` | word | `driving_stage_banner_timer` | `[verified]` | `"STAGE #"` sky banner countdown (`$1E` = 30 ticks / 2.0 s -> 0 in `$028CE0`); tick `$1E` runs `$028D44` (`driving_mission_init`), tick `1` runs `$028DA4` (upgrade award / start hint) |
 | `$FF179C` | word | `reload_timer` | `[verified]` | On-foot weapon reload lockout timer (ticks at 15 FPS). Set to `20` (`$14`) on every 10th Magnum shot (`$02F0F2`) or `30` (`$1E`) on Net Gun shot (`$02F0C0`); blocks B-button firing at `$02F098`; decremented in `$033570` and clears HUD message bar on reaching 0 |
-| `$FF179E` | word | `net_ammo` | `[verified]` | Net Gun ammo count (initialized to `5` at `$028D70` and `$02AF54`; not shown on HUD) |
+| `$FF179E` | word | `net_ammo` | `[verified]` | Net Gun ammo count (initialized to `5` at `$028D70` and `$02AF54`, tested at `$02F0B6`/`$02F624`, never decremented in stock ROM, and not shown on HUD) |
 | `$FF17A0` | word | `magnum_ammo` | `[verified]` | Magnum magazine counter (not shown on HUD). Initialized to `10` (`$0A`) at `$028D78` & `$02AEBE`; decremented at `$02F0E0`; resets to `10` and triggers `$FF179C = 20` on hitting 0 |
 | `$FF17A2` | word | `driving_upgrade_counter` | `[verified]` | Stages completed since last car upgrade; when `>= 2` at `$028DA4` (and `$FF17A4 < 4`), awards next upgrade and shows 2-line banner (`$02A846`) |
 | `$FF17A4` | word | `driving_upgrade_level` | `[verified]` | Number of car upgrades awarded (`0..4`: turbo, wheel rams, rapid cannon, 5 nukes) |
@@ -128,6 +131,9 @@
 | `$000368` | HBlank Handler | `[verified]` | From L4 vector (`rte`) |
 | `$00036A` | VBlank Handler | `[verified]` | Increments `$FF0000`, dispatches on `$FF0002` (`'END_'` / `'FFEJ'`) |
 | `$000402` | `read_controller_1` | `[verified]` | Polls `$A10003`, writes `$FF161C` (raw), `$FF161E` (prev), `$FF161A` (cooked) |
+| `$00045C` | `cram_fade_out` | `[verified]` | Fades all 4 palettes from `$FF208A` (`cram_palette_staging`) to black using `$FF2E5A` scratch buffer |
+| `$000520` | `cram_fade_in` | `[verified]` | Fades palette byte range `(d3` offset, `d4` length) from black into `$FF208A` using `$FF2E5A` scratch buffer |
+| `$000638` | `vdp_copy_longs` | `[verified]` | Writes VDP control word `d0` to `$C00004` and copies `d1 + 1` longwords from `(a0)+` to `$C00000` (clobbers `a0`, `a1`, `d1`) |
 | `$00064C` | `vdp_dma_vram` | `[verified]` | Triggers 68k->VRAM DMA (`d0` = VRAM dest, `a0` = source RAM/ROM ptr, `d1` = word count); clobbers `d0`, `d2`, `a5`, `a6` |
 | `$0007A8` | `load_sprite_vram` | `[verified]` | Uploads a metasprite's 4bpp tiles from ROM to VRAM DMA buffer (`$FF160E`), returning `d7 = tile_idx + 1` (Z=1 on success) |
 | `$00083C` | `draw_metasprite` | `[verified]` | Dynamic VRAM-cached metasprite renderer; looks up `($FF0084)[d0*4]`, uploads tiles on cache miss via `$0007A8` into `$FF0DD2`, emits hardware SAT pieces in `$0008B8`–`$000958` using size table `$00096E` *(stock bug: no 80-sprite cap)* |
@@ -140,7 +146,7 @@
 | `$02578E` | `onfoot_gameover_countdown` | `[verified]` | Checks `$FF175C` Game Over countdown timer; transitions via `$025758` -> `$025788` (`jmp $032E3E`) on expiration |
 | `$025A16` | `driving_speedo_rpm_hud` | `[verified]` | Updates driving dashboard RPM (`$FF163C`, floor `$320` = 800 RPM) and MPH (`$FF1648 / $08F2` at `$025AB2`) gauges & bar sprites |
 | `$026644` | `driving_z_speed_ramp` | `[verified]` | Ramps `$FF1648` toward `$FF1644` *(stock bug: `$02665A`/`$0266A6` use 16-bit `cmp.w`/`neg.w` on 32-bit delta, snapping speed in 1 frame)* |
-| `$026A44` | `driving_car_collision` | `[verified]` | Driving car collision momentum math *(stock bug: `$026B20` adds `#$253E` instead of `#$266A` for Hydraulic Wheel Rams lateral mass)* |
+| `$026A44` | `driving_car_collision` | `[verified]` | Driving car collision momentum math *(stock bug: `$026B20` `addi.w #$253E, d1` immediate at `$026B22` should be `#$266A` for Hydraulic Wheel Rams lateral mass)* |
 | `$026B8C` | `aabb_overlap_1d` | `[verified]` | 1D interval overlap check (`[d0..d1]` vs `[d2..d3]`), increments `d5` on overlap |
 | `$0272FE` | `driving_road_loader` | `[verified]` | Look-ahead road buffer loader (`$FA` = 250 Z-units ahead); hitting sentinel `$029B12` sets `$FF16D2 = 1` and `$FF17C8 = $C8` (`200` ticks) |
 | `$0279F0` | `driving_hud_and_arrival` | `[verified]` | Calls `$027E26` (damage bar), `$027B9E` (timer + distance), and runs `$FF17C8` multi-state crime-info display (`$96` State 1, `$6E` State 2, `$46` State 3 + `$FF166A=1`, `$01` road-reset fallback) |

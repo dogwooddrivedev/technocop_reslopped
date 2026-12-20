@@ -18,7 +18,7 @@ Patched behavior:
     out of ammo, never locks out firing, and never prints "RELOADING".
   - When MAGNUM_MAG_SIZE is set to an int (1..65535): updates all three magazine-size
     immediates ($028D7A, $02AEC0, $02F0EC) from 10 to MAGNUM_MAG_SIZE.
-  - Leaves Net Gun ammo ($FF179E, 5 HUD pips) and net-in-flight state ($FF2580) untouched.
+  - Leaves Net Gun ammo ($FF179E, not shown on HUD) and net-in-flight state ($FF2580) untouched.
 
 Cross-references: docs/MEMORY_MAP.md ($02F052, $02F0E0, $033570, $FF179C, $FF17A0).
 """

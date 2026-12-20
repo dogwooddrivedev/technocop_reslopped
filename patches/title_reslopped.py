@@ -7,13 +7,15 @@ framing, then flashes a custom 16-bit anti-aliased & dithered neon-pink
 title screen finishes fading in.
 
 How it works:
-  - Shifts the 9 vanilla `TECHNOCOP` 32×32 hardware sprites (`$0337F2` X table,
-    `$033818` Y = `$0124`) by `TITLE_SHIFT_X = -8` px and `TITLE_SHIFT_Y = -10` px
-    so the logo sits comfortably away from the right screen edge and leaves clean
-    breathing room above the RazorSoft/Sega copyright lines.
-  - Uploads 48 custom 4bpp Genesis tiles (`4 × 32×24` sprites = `128×24`,
-    containing the `111×20` 8×-supersampled, Bayer-dithered neon-pink wordmark)
-    to unused VRAM `$F120..$F71F` (tiles `$789..$7B8`, via `$000638`).
+  - Shifts the 9 vanilla `TECHNOCOP` hardware sprites (`$0337F2` X table, `$033818`
+    Y = `$0124`) by `TITLE_SHIFT_X = -8` px and `TITLE_SHIFT_Y = -10` px for better
+    right-edge framing and breathing room above the RazorSoft/Sega copyright lines.
+    Trims them from `4×4` (`$0F00`) to `3×4` (`$0B00`, `216` px/scanline) and emits
+    the `"TM"` mark as a separate `1×1` sprite (`$8445`) on the top 8 rows.
+  - Uploads 39 custom 4bpp Genesis tiles (`3 × 32×24 + 1 × 8×24` sprites = `104×24`,
+    containing the `104×19` 8×-supersampled, Bayer-dithered neon-pink wordmark)
+    to unused VRAM `$F120..$F5FF` (tiles `$789..$7AF`, via `$000638`), keeping total
+    sprite pixels/scanline at `216 + 104 = 320` px exact (zero VDP clipping).
   - Hooks `$0338B6` (before `$0009BC` reverse-SAT upload) to emit the 4 wordmark
     sprites LAST in `$FF009E` at `Y = $0000` (off-screen/invisible during the
     fade-in). Because `$0009BC` copies `$FF009E` in reverse order into `$FF031E`,
@@ -65,11 +67,11 @@ VANILLA_TITLE_Y = 0x0124
 #   idx  1: $0000 black outer contour & drop shadow
 #   idx  2..10, 12..13: 11-step neon-pink / magenta ramp
 #   idx 11: $0444 (vanilla copyright drop-shadow — preserved!)
-#   idx 14: $0000 unused
+#   idx 14: $0400 deep midnight navy (shared bg for options_menu Palette 3 tiles; unused by wordmark)
 #   idx 15: $0EEE (vanilla copyright white — preserved & shared for top specular!)
 FINAL_PAL3 = (
     0x0000, 0x0000, 0x0202, 0x0404, 0x0606, 0x0608, 0x080A, 0x080C,
-    0x0A0E, 0x0A2E, 0x0C6E, 0x0444, 0x0EAE, 0x0ECE, 0x0000, 0x0EEE,
+    0x0A0E, 0x0A2E, 0x0C6E, 0x0444, 0x0EAE, 0x0ECE, 0x0400, 0x0EEE,
 )
 
 

@@ -51,7 +51,7 @@ PATCHES: list[tuple[str, bool]] = [
 ```
 
 ## Available `RomImage` & 68000 Helpers (`tools/rom_lib.py`)
-- `assemble_m68k(source, origin=0)` — assembles 68000 assembly via `m68k-elf-as` (`-m68000 --register-prefix-optional --bitwise-or`) + `m68k-elf-ld -Ttext=origin` + `m68k-elf-objcopy`.
+- `assemble_m68k(source, origin=0)` — assembles 68000 assembly via `m68k-elf-as` (`-m68000 --register-prefix-optional --bitwise-or`) + `m68k-elf-ld` (with a `SUBALIGN(2)` linker script at `origin`) + `m68k-elf-objcopy`.
 - `disassemble_m68k(code, origin=0)` — disassembles 68000 bytes via `capstone` for build/debug verification.
 - `rom.write_asm(addr, source, expected=None, max_len=None)` — assembles in-place at `addr` (optional `max_len` guard).
 - `rom.alloc_asm(source, align=2)` — allocates free ROM space, links/assembles at that exact address, and writes the bytes.
@@ -69,6 +69,8 @@ Run build + headless MAME verification in one command:
 
 ```bash
 python3 tools/build.py --verify
+# Optional quick-switch without editing patches/manifest.py:
+python3 tools/build.py --reload-mode unlimited --verify
 ```
 
 Outputs generated in `build/`:

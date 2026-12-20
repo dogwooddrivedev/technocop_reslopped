@@ -9,8 +9,9 @@ Vanilla behavior ($02F0E0–$02F105, $033570–$033595):
 
 Patched behavior:
   - Keeps the Magnum magazine counter (`$FF17A0`, tunable `MAGNUM_MAG_SIZE = 10`),
-    but shortens the reload lockout from 20 ticks (1.33s) to 12 ticks (2 ticks for
-    the 10th shot to fire + 10 ticks = 0.67s of animated reload).
+    but shortens the reload lockout from 20 ticks (1.33s) to `RELOAD_INIT_TICKS = 11`
+    (held at 11 while the 10th shot finishes drawing/firing, then counts `10 -> 0`
+    for 10 ticks = 0.67s of animated reload).
   - As soon as the 10th shot spawns (`$FF2542 == 0`), releases ready-stance/holster
     locks (`$FF253C`/`$FF2544`/`$FF2570`) so the player can freely walk, turn around,
     duck (including dodging throws/shots), or dive-roll while reloading.
@@ -21,13 +22,15 @@ Patched behavior:
   - When walking while reloading (with `shoot_while_walking` enabled), composites
     the reloading torso/gun arm (`$13/$12/$15/$14` R, `$1B/$1A/$1D/$1C` L) over
     animated walking legs via `$0336A0` (`draw_player_composite_hook`).
-  - Plays 3 timed mechanical SFX cues via `$02A960` during the reload (mag eject,
-    mag insert, slide rack/cock).
-  - Mutually exclusive with `no_reload.py` — flip the two booleans in
-    `patches/manifest.py` to switch instantly back to unlimited shooting.
+  - Plays a custom 60 Hz SN76489 PSG `"CHK-CHIK!"` sound via `tools/psg_sfx.py`
+    (`USE_CUSTOM_PSG_SFX = True`), or 2 fallback Z80 SFX cues (`RELOAD_SFX_INSERT`,
+    `RELOAD_SFX_RACK`) via `$02A960` when `USE_CUSTOM_PSG_SFX = False`.
+  - Mutually exclusive with `no_reload.py` — switch instantly to unlimited shooting
+    via `python3 tools/build.py --reload-mode unlimited` or by flipping the two
+    booleans in `patches/manifest.py`.
 
-Cross-references: docs/MEMORY_MAP.md ($02F0E0, $033570, $033686, $0336A0,
-$FF179C, $FF17A0, $FF251A, $FF253C, $FF2542, $FF254C).
+Cross-references: docs/MEMORY_MAP.md ($00036A, $02F0E0, $033570, $033686, $0336A0,
+$FF179C, $FF17A0, $FF251A, $FF253C, $FF2542, $FF254C, $FF2640).
 """
 
 import struct
@@ -56,6 +59,11 @@ USE_CUSTOM_PSG_SFX = True  # True = custom 60 Hz SN76489 PSG "chk-chik!" on unus
 PSG_ATTEN_OFFSET = 7       # +7 steps = -14 dB (20.0% of max)
 RELOAD_SFX_INSERT = 0x1D   # Fallback Z80 SFX (when USE_CUSTOM_PSG_SFX is False)
 RELOAD_SFX_RACK = 0x1E     # Fallback Z80 SFX (when USE_CUSTOM_PSG_SFX is False)
+
+# Runtime option word (set by options_menu.py on title screen; cleared to 0 by starfield exit $03460C):
+#   0 = Automatic (10-round mag with 0.67s animated reload + SFX)
+#   1 = None (unlimited Magnum shooting; $FF17A0 stays full, never triggers reload)
+RAM_OPT_RELOAD_MODE = 0x00FF006A
 
 def _psg_vol(ch: int, atten: int) -> list[int]:
     return psg_vol(ch, atten, PSG_ATTEN_OFFSET)
@@ -208,11 +216,23 @@ def apply(rom: RomImage) -> None:
     rom.magnum_mag_size = MAGNUM_MAG_SIZE        # type: ignore[attr-defined]
     rom.reload_anim_ticks = RELOAD_ANIM_TICKS    # type: ignore[attr-defined]
 
-    # 1. Update magazine size & reload duration immediates
+    # 1. Update magazine size & reload duration immediates, and gate ammo decrement on RAM_OPT_RELOAD_MODE
     rom.write_u16(0x028D7A, MAGNUM_MAG_SIZE, expected=0x000A)
     rom.write_u16(0x02AEC0, MAGNUM_MAG_SIZE, expected=0x000A)
     rom.write_u16(0x02F0EC, MAGNUM_MAG_SIZE, expected=0x000A)
     rom.write_u16(0x02F0F4, RELOAD_INIT_TICKS, expected=0x0014)
+
+    ammo_dec_hook = rom.alloc_asm(f"""
+        tst.w   0x{RAM_OPT_RELOAD_MODE:08X}.l
+        bne.b   .skip_reload
+        subq.w  #1, 0x00FF17A0.l
+        bne.b   .skip_reload
+        jmp     0x0002F0EA.l
+    .skip_reload:
+        jmp     0x0002F106.l
+    """)
+    rom.patch_jmp(0x02F0E0, ammo_dec_hook, expected=bytes.fromhex("537900FF17A0"))
+    rom.nop_range(0x02F0E6, 0x02F0EA, expected=bytes.fromhex("6600001E"))
 
     # 2. Allocate the 6 animation lookup tables in free ROM space (6 * 60 = 360 bytes)
     tbl_stand_r = rom.alloc(60, align=2)
@@ -312,7 +332,7 @@ def apply(rom: RomImage) -> None:
         jmp     0x00033596.l
     """)
 
-    # 4. Reload sprite override hook at $033686 (replaces `move.w $ff0056.l, d2`)
+    # 5. Reload sprite override hook at $033686 (replaces `move.w $ff0056.l, d2`)
     #    Runs after damage_feedback's blink gate ($03367A) and before shoot_while_walking's
     #    composite renderer ($0336A0).
     walk_composite_branch = f"""

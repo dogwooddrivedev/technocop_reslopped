@@ -6,11 +6,12 @@ Nobody likes Technocop! If you describe it to sometone and show them
 
 ## Current Patches
 
-All gameplay changes are clean, toggleable Python/68000 patch modules registered in [`patches/manifest.py`](patches/manifest.py):
+All changes are clean, toggleable Python/68000 patch modules registered in [`patches/manifest.py`](patches/manifest.py):
 
+### Gameplay & Feel Improvements
 - **Snappy Hold-to-Duck** (`patches/snappy_hold_duck.py`) — Hold Down to crouch, release to stand immediately, with 2-tick (1 transition frame) transitions and instant mid-animation reversal.
 - **Snappy Shooting** (`patches/snappy_shoot.py`) — Removes sluggish gun-draw windup for crisp 2-tick standing/crouched first shots and trims standing holster to 1 tick.
-- **Animated Magnum Reload** (`patches/animated_reload.py`, active by default) / **No Magnum Reload** (`patches/no_reload.py`, optional quick-switch) — Replaces vanilla's silent 1.33s Magnum reload lockout with a crisp 0.67s animated reload + timed SFX cues that works while standing, walking (composited over walking legs), or crouched. Switch instantly back to unlimited shooting via `python3 tools/build.py --reload-mode unlimited` or by toggling `no_reload` / `animated_reload` in `patches/manifest.py`.
+- **Animated Magnum Reload** (`patches/animated_reload.py`, active by default) / **No Magnum Reload** (`patches/no_reload.py`, optional quick-switch) — Replaces vanilla's silent 1.33s Magnum reload lockout with a crisp 0.67s animated reload + custom SN76489 PSG `"CHK-CHIK!"` SFX that works while standing, walking (composited over walking legs), or crouched. Switch to unlimited shooting via `python3 tools/build.py --reload-mode unlimited` or by toggling `no_reload` / `animated_reload` in `patches/manifest.py`.
 - **Tighter Scroll Deadzone** (`patches/tighter_scroll_deadzone.py`) — Tightens and re-centers the on-foot horizontal camera deadzone around true visual screen center (`$5A..$B4` → `145..147` / `$91..$93`, ~±14 px around center, with a far-left edge fallback so edge doors/elevators remain reachable).
 - **Shoot While Walking** (`patches/shoot_while_walking.py`) — Full run-and-gun movement, turning, and scrolling while firing standing shots, compositing the aiming/firing torso over animated walking legs (plus instant Down/A ready-stance cancel).
 - **Real-Time Mission Timers** (`patches/realtime_mission_timer.py`) — Fixes both on-foot (vanilla 3×) and driving (vanilla 5×) UI timers to exact 1:1 real time (60 VBlanks/sec) and rebalances all 11 driving (`1:15`–`1:45`) and on-foot (`1:30`–`4:30`) mission durations (`MM:SS`).
@@ -22,9 +23,26 @@ All gameplay changes are clean, toggleable Python/68000 patch modules registered
 - **On-Foot Start Control Hint** (`patches/onfoot_start_hint.py`) — Overlays `"A TO JUMP / B TO FIRE MAGNUM / C TO FIRE NET GUN"` centered above the player for 3 seconds at the start of every on-foot stage.
 - **Duck Under Thrown Objects** (`patches/duck_under_throws.py`) — Removes the 50% RNG downward drift on non-explosive thrown objects (`$02DF28`) and fixes crouched ready-stance hurtbox checks (`$02E17C`, `$02D09A`) so ducking reliably dodges throws and shots.
 - **Damage Feedback & Knockback** (`patches/damage_feedback.py`) — Adds hurt SFX (`#$0C`), 7.5 Hz player sprite blink, 0.80s invulnerability frames, and a short wall-safe knockback (10 px over 2 ticks) on non-lethal on-foot hits.
-- **On-Foot Stock Bugfixes** (`patches/onfoot_bugfixes.py`) — Fixes 10 verified bugs in the stock ROM: Magnum wall-raycast origin clobber (`$02F634`, eliminating vanishing right shots and left-wall pass-through) + symmetric ±32 px/tick bullet speed (`$02E334`), landmine NULL map pointer (`$02FFDA`) + OOB enemy write (`$03001C`), explosion hitbox `ext.l` & roll/elevator/death guards (`$02E28E`), double-life-loss death guard (`$02F982`), respawn state cleanup + 2.0s i-frames (`$02F8FC`), wounded-enemy infinite-attack cooldown collapse (`$02C456`), SAT 80-sprite overflow & zero-sprite crash (`$0008CA`/`$00098E`/`$0009C8`), attack-type-2 crouch-shoot check (`$02D022`), 0-lives HUD pip typo (`$02F850`), and pickup array PCM overflow cap (`$02E020`).
-- **Driving Stock Bugfixes** (`patches/driving_bugfixes.py`) — Fixes 16-bit `cmp.w`/`neg.w` on 32-bit speed delta (`$02665A`/`$0266A6`, eliminating 1-frame speed snapping during hard braking/collisions) and the Hydraulic Wheel Rams lateral mass typo (`$026B22`: `#$253E` → `#$266A`).
+
+### Original-ROM Bugfixes
+- **On-Foot Stock Bugfixes** (`patches/onfoot_bugfixes.py`) — Fixes 10 verified bugs in the stock ROM:
+  1. Magnum wall-raycast origin clobber (`$02F634`, eliminating vanishing right shots and left-wall pass-through) + symmetric ±32 px/tick bullet speed (`$02E334`).
+  2. Landmine NULL map pointer (`$02FFDA`) + out-of-bounds enemy write when projectile slots are full (`$03001C`).
+  3. Explosion hitbox missing `ext.l` & missing roll/elevator/death guards (`$02E28E`).
+  4. Double-life-loss death guard when hit again while dying (`$02F982`).
+  5. Stale respawn action state cleanup + 2.0s respawn invulnerability (`$02F8FC`).
+  6. Wounded-enemy infinite-attack cooldown collapse (`$02C456`).
+  7. SAT 80-sprite overflow & zero-sprite crash guard (`$0008CA`/`$00098E`/`$0009C8`).
+  8. Enemy attack-type-2 missing crouch-shoot check (`$02D022`).
+  9. 0-lives HUD pip typo (`$02F850`).
+  10. Pickup array overflow into VBlank PCM audio state (`$02E020`).
+- **Driving Stock Bugfixes** (`patches/driving_bugfixes.py`) — Fixes 2 verified bugs in the stock ROM:
+  1. 16-bit `cmp.w`/`neg.w` on 32-bit speed delta (`$02665A`/`$0266A6`), eliminating 1-frame speed snapping during hard braking/collisions.
+  2. Hydraulic Wheel Rams lateral mass typo (`$026B22`: `#$253E` → `#$266A`).
+
+### Presentation & Menus
 - **Title Screen "RE-SLOPPED" Wordmark** (`patches/title_reslopped.py`) — Shifts the vanilla `TECHNOCOP` title logo slightly up and left (`-8` px X, `-10` px Y) and flashes a custom anti-aliased, Bayer-dithered 12-color neon-pink `"RE-SLOPPED"` wordmark onto the bottom-right right after the title screen fades in.
+- **Title Screen Options Overlay** (`patches/options_menu.py`) — Opens a Technocop-styled cyber-HUD overlay on title Start press (`> START` selected by default so pressing Start twice launches immediately) to configure **Time Limits** (`Adjusted` / `Original` / `Off`) and **Gun Reload** (`Automatic` / `None`) at runtime with RE-SLOPPED neon-pink highlights and custom SN76489 PSG menu blips.
 
 ## Building From Source
 

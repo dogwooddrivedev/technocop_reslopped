@@ -36,9 +36,12 @@ if watch_range_s ~= "" then
     end
 end
 
--- Default input sequence: press Start after title screen appears to enter Stage 1
+-- Default input sequence: press Start to skip intro/starfield, press Start on
+-- title screen to open options overlay, then press Start on (> START) to enter Stage 1.
 local inputs = {
     { start_f = 540, end_f = 555, button = "P1 Start" },
+    { start_f = 760, end_f = 775, button = "P1 Start" },
+    { start_f = 800, end_f = 815, button = "P1 Start" },
 }
 
 if scen_path ~= "" then

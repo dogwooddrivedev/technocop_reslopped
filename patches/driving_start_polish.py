@@ -4,12 +4,12 @@ Driving Stage Start Polish (`driving_start_polish.py`)
 Fixes two clarity issues at the start of every driving stage:
   1. Auto-accelerate to 30 MPH:
      - Vanilla leaves the car sitting dead still at 000 MPH after "STAGE #" appears.
-     - On stage start (`$028D4C`, tick 1 of `$FF1782 = $1E`), sets scratch flag
-       `$FF004A = 1`.
-     - In `$0292C2` (`driving_read_input`), while `$FF004A != 0`, simulates holding Up
-       (bit 0 of `d1`) until `$FF1648` (`driving_z_speed`) reaches `TARGET_MPH * $08F2`
-       (30 MPH = `$00010C5C`, snapping final tick to `$0EEC` RPM = exact `030 MPH`),
-       then clears `$FF004A`.
+     - On stage start (`$028D4C`, tick 1 of `$FF1782 = $1E`), sets bit 0 of scratch
+       byte `$FF004B` (and clears stale bit 1).
+     - In `$0292C2` (`driving_read_input`), while bit 0 of `$FF004B` is set, simulates
+       holding Up (bit 0 of `d1`) until `$FF1648` (`driving_z_speed`) reaches
+       `TARGET_MPH * $08F2` (30 MPH = `$00010C5C`, snapping final tick to `$0EEC` RPM
+       = exact `030 MPH`), then clears bit 0 of `$FF004B`.
      - Immediately yields if the player presses Down (bit 1) to brake, and seamlessly
        hands off if the player holds Up to accelerate past 30 MPH.
   2. 3-second control hint overlay ("UP/DOWN TO ACCELERATE/BRAKE" /

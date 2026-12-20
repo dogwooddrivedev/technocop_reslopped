@@ -42,6 +42,14 @@ DESCRIPTION = "Fixes on-foot (3x) and driving (5x) timers to exact 1:1 real time
 # Tunable: sub-second ticks minus 1 at 15 FPS (14 => 15 ticks * 4 VBlanks = 60 VBlanks = 1.000s NTSC)
 ONFOOT_TICKS_PER_SECOND_MINUS_1 = 14   # Vanilla: 4 (20 frames = 3x speed)
 DRIVING_TICKS_PER_SECOND_MINUS_1 = 14  # Vanilla: 2 (12 frames = 5x speed)
+VANILLA_ONFOOT_SUBTICK = 4
+VANILLA_DRIVING_SUBTICK = 2
+
+# Runtime option word (set by options_menu.py on title screen; cleared to 0 by starfield exit $03460C):
+#   0 = Adjusted (1:1 real time, rebalanced MM:SS)
+#   1 = Original (vanilla 5x driving / 3x on-foot speed & original minutes)
+#   2 = Off (timer frozen at 9:59, never counts down or expires)
+RAM_OPT_TIME_LIMIT = 0x00FF0068
 
 # Master mission table ($02A4A2, 8 bytes/entry, 1-indexed by $FF1734 = 1..11)
 # +4 = driving minutes, +7 = driving seconds (unused 0x00 in vanilla)
@@ -115,11 +123,65 @@ def apply(rom: RomImage) -> None:
         if not (0 <= val <= 0xFFFF):
             raise ValueError(f"Invalid {name}: {val}")
 
-    # 1. Fix on-foot timer tick rate: `move.w #$4, $ff264c.l` ($02FA16) -> 14 (60 VBlanks/sec)
-    rom.write_u16(0x02FA18, ONFOOT_TICKS_PER_SECOND_MINUS_1, expected=0x0004)
+    # Vanilla minute lookup tables (1-indexed by $FF1734 = 1..11, byte 0 unused)
+    vanilla_drv_tbl = rom.alloc(12, align=2)
+    rom.write_bytes(
+        vanilla_drv_tbl,
+        bytes([0] + [VANILLA_DRIVING_MINUTES[m] for m in range(1, 12)]),
+    )
+    vanilla_foot_tbl = rom.alloc(12, align=2)
+    rom.write_bytes(
+        vanilla_foot_tbl,
+        bytes([0] + [VANILLA_ONFOOT_MINUTES[m] for m in range(1, 12)]),
+    )
 
-    # 2. Fix driving timer tick rate: `move.w #$2, $ff17b6.l` ($027BC4) -> 14 (60 VBlanks/sec)
-    rom.write_u16(0x027BC6, DRIVING_TICKS_PER_SECOND_MINUS_1, expected=0x0002)
+    # 1. Hook on-foot timer tick ($02F9E4):
+    #    - Off (2): skip countdown/expiry and jump straight to $02FA7A so the rest of the
+    #      wrist-computer HUD update (including $02FBAC timer blanking) still runs normally.
+    #    - Original (1) / Adjusted (0): normal logic, with sub-tick reload at $02FA16 hooked.
+    onfoot_timer_entry = rom.alloc_asm(f"""
+        clr.w   0x00FF2606.l
+        cmpi.w  #2, 0x{RAM_OPT_TIME_LIMIT:08X}.l
+        beq.b   .timer_off
+        jmp     0x0002F9EA.l
+    .timer_off:
+        jmp     0x0002FA7A.l
+    """)
+    rom.patch_jmp(0x02F9E4, onfoot_timer_entry, expected=bytes.fromhex("427900FF2606"))
+
+    onfoot_subtick_reload = rom.alloc_asm(f"""
+        cmpi.w  #1, 0x{RAM_OPT_TIME_LIMIT:08X}.l
+        beq.b   .orig
+        move.w  #{ONFOOT_TICKS_PER_SECOND_MINUS_1}, 0x00FF264C.l
+        rts
+    .orig:
+        move.w  #{VANILLA_ONFOOT_SUBTICK}, 0x00FF264C.l
+        rts
+    """)
+    rom.patch_jsr(0x02FA16, onfoot_subtick_reload, expected=bytes.fromhex("33FC000400FF"))
+    rom.nop_range(0x02FA1C, 0x02FA1E, expected=bytes.fromhex("264C"))
+
+    # 2. Hook driving timer tick ($027BB8):
+    #    - Off (2): skip straight to $027C0E (distance still ticks down, timer never moves).
+    #    - Original (1): reload $FF17B6 = 2 (5x real time).
+    #    - Adjusted (0): reload $FF17B6 = 14 (1x real time).
+    driving_timer_tick = rom.alloc_asm(f"""
+        cmpi.w  #2, 0x{RAM_OPT_TIME_LIMIT:08X}.l
+        beq.b   .skip_timer
+        subi.w  #1, 0x00FF17B6.l
+        bge.b   .skip_timer
+        cmpi.w  #1, 0x{RAM_OPT_TIME_LIMIT:08X}.l
+        beq.b   .orig
+        move.w  #{DRIVING_TICKS_PER_SECOND_MINUS_1}, 0x00FF17B6.l
+        jmp     0x00027BCC.l
+    .orig:
+        move.w  #{VANILLA_DRIVING_SUBTICK}, 0x00FF17B6.l
+        jmp     0x00027BCC.l
+    .skip_timer:
+        jmp     0x00027C0E.l
+    """)
+    rom.patch_jmp(0x027BB8, driving_timer_tick, expected=bytes.fromhex("0479000100FF"))
+    rom.nop_range(0x027BBE, 0x027BCC, expected=bytes.fromhex("17B66C00004C33FC000200FF17B6"))
 
     # 3. Write revised driving (minutes, seconds) for all 11 missions into $02A4A2 bytes (+4, +7)
     for mission_num, (minutes, seconds) in DRIVING_MISSION_TIMES.items():
@@ -133,13 +195,35 @@ def apply(rom: RomImage) -> None:
         rom.write_u8(base + 4, minutes, expected=VANILLA_DRIVING_MINUTES[mission_num])
         rom.write_u8(base + 7, seconds, expected=0x00)
 
-    # 4. Hook $025700 (`clr.w $ff177a.l`) to load driving seconds from byte +7 of $02A4A2[mission*8]
-    #    and prime $FF17B6 so the opening second lasts a full 1.000 real second.
+    # 4. Hook $025700 (`clr.w $ff177a.l`) to load driving timer according to RAM_OPT_TIME_LIMIT.
     #    On entry at $025700: a6 = &$02A4A2[mission*8], a0 = road ptr (must preserve), d0 free.
     load_driving_seconds = rom.alloc_asm(f"""
+        move.w  0x{RAM_OPT_TIME_LIMIT:08X}.l, d0
+        cmpi.w  #1, d0
+        beq.b   .orig
+        cmpi.w  #2, d0
+        beq.b   .off
         moveq   #0, d0
         move.b  7(a6), d0
         move.w  d0, 0x00FF177A.l
+        move.w  #{DRIVING_TICKS_PER_SECOND_MINUS_1}, 0x00FF17B6.l
+        rts
+    .orig:
+        move.l  a1, -(sp)
+        move.w  0x00FF1734.l, d0
+        lea.l   0x{vanilla_drv_tbl:08X}.l, a1
+        moveq   #0, d0
+        move.w  0x00FF1734.l, d0
+        move.b  0(a1, d0.w), d0
+        andi.w  #0x00FF, d0
+        move.w  d0, 0x00FF1778.l
+        clr.w   0x00FF177A.l
+        move.w  #{VANILLA_DRIVING_SUBTICK}, 0x00FF17B6.l
+        move.l  (sp)+, a1
+        rts
+    .off:
+        move.w  #9, 0x00FF1778.l
+        move.w  #59, 0x00FF177A.l
         move.w  #{DRIVING_TICKS_PER_SECOND_MINUS_1}, 0x00FF17B6.l
         rts
     """)
@@ -157,14 +241,91 @@ def apply(rom: RomImage) -> None:
         rom.write_u8(base + 5, minutes, expected=VANILLA_ONFOOT_MINUTES[mission_num])
         rom.write_u8(base + 6, seconds, expected=0x00)
 
-    # 6. Hook $02AA6E (`clr.w $ff177a.l`) to load on-foot seconds from byte +6 of $02A4A2[mission*8]
-    #    and prime $FF264C so the opening second lasts a full 1.000 real second.
+    # 6. Hook $02AA6E (`clr.w $ff177a.l`) to load on-foot timer according to RAM_OPT_TIME_LIMIT.
     #    On entry at $02AA6E: a0 = $02A4A2, d0 = mission * 8, $FF1778 already set.
     load_onfoot_seconds = rom.alloc_asm(f"""
+        move.w  0x{RAM_OPT_TIME_LIMIT:08X}.l, d1
+        cmpi.w  #1, d1
+        beq.b   .orig
+        cmpi.w  #2, d1
+        beq.b   .off
         moveq   #0, d1
         move.b  6(a0, d0.w), d1
         move.w  d1, 0x00FF177A.l
         move.w  #{ONFOOT_TICKS_PER_SECOND_MINUS_1}, 0x00FF264C.l
         rts
+    .orig:
+        move.l  a1, -(sp)
+        move.w  0x00FF1734.l, d1
+        lea.l   0x{vanilla_foot_tbl:08X}.l, a1
+        move.b  0(a1, d1.w), d1
+        andi.w  #0x00FF, d1
+        move.w  d1, 0x00FF1778.l
+        clr.w   0x00FF177A.l
+        move.w  #{VANILLA_ONFOOT_SUBTICK}, 0x00FF264C.l
+        move.l  (sp)+, a1
+        rts
+    .off:
+        move.w  #9, 0x00FF1778.l
+        move.w  #59, 0x00FF177A.l
+        move.w  #{ONFOOT_TICKS_PER_SECOND_MINUS_1}, 0x00FF264C.l
+        rts
     """)
     rom.patch_jsr(0x02AA6E, load_onfoot_seconds, expected=bytes.fromhex("427900FF177A"))
+
+    # 7. Hide all timer UI text/digits/colon when RAM_OPT_TIME_LIMIT == 2 (Off):
+    #    - Driving monitor ($027D4E): swap the 72-byte monitor template ($032B6C) for a copy
+    #      with rows 0..1 ("REQUIRED TIME OF / ARRIVAL: 00:00") blanked to spaces, leaving
+    #      rows 2..3 ("DISTANCE TO SCENE / OF CRIME: 00.0") intact.
+    #    - Driving monitor digits ($027DC2): skip drawing the 3 timer digits and jump straight
+    #      to distance digits ($027DF8) with a0 = $FFFFCCB8 ($FFFFCA78 + $20 + $20 + $200).
+    #    - On-foot HUD timer ($02FBAC): fill all 4 character cells (M, ':', S1, S0 at $FF8BD2
+    #      and $FF8BF2) with space ($20 -> #$BBBB HUD background) so neither digits nor ':' show.
+    no_time_monitor_str = (b" " * 36) + bytes(rom.data[0x032B90:0x032BB4])
+    assert len(no_time_monitor_str) == 72
+    no_time_str_addr = rom.alloc(len(no_time_monitor_str), align=2)
+    rom.write_bytes(no_time_str_addr, no_time_monitor_str)
+
+    driving_monitor_label_hook = rom.alloc_asm(f"""
+        cmpi.w  #2, 0x{RAM_OPT_TIME_LIMIT:08X}.l
+        beq.b   .no_time
+        lea.l   0x00032B6C.l, a6
+        rts
+    .no_time:
+        lea.l   0x{no_time_str_addr:08X}.l, a6
+        rts
+    """)
+    rom.patch_jsr(0x027D4E, driving_monitor_label_hook, expected=bytes.fromhex("4DF900032B6C"))
+
+    driving_monitor_digits_hook = rom.alloc_asm(f"""
+        cmpi.w  #2, 0x{RAM_OPT_TIME_LIMIT:08X}.l
+        beq.b   .skip_time_digits
+        lea.l   0xFFFFCA78.l, a0
+        jmp     0x00027DC8.l
+    .skip_time_digits:
+        lea.l   0xFFFFCCB8.l, a0
+        jmp     0x00027DF8.l
+    """)
+    rom.patch_jmp(0x027DC2, driving_monitor_digits_hook, expected=bytes.fromhex("41F9FFFFCA78"))
+
+    onfoot_timer_draw_hook = rom.alloc_asm(f"""
+        lea.l   0x00FF8BD2.l, a0
+        cmpi.w  #2, 0x{RAM_OPT_TIME_LIMIT:08X}.l
+        bne.b   .draw_normal
+        moveq   #0x20, d0
+        moveq   #0, d1
+        jsr     0x000013A8.l
+        moveq   #0x20, d0
+        moveq   #2, d1
+        jsr     0x000013A8.l
+        adda.w  #0x20, a0
+        moveq   #0x20, d0
+        moveq   #0, d1
+        jsr     0x000013A8.l
+        moveq   #0x20, d0
+        moveq   #2, d1
+        jmp     0x000013A8.l
+    .draw_normal:
+        jmp     0x0002FBB2.l
+    """)
+    rom.patch_jmp(0x02FBAC, onfoot_timer_draw_hook, expected=bytes.fromhex("41F900FF8BD2"))

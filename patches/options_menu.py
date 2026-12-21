@@ -1,12 +1,12 @@
 """
-patches/options_menu.py — Title-screen Options Overlay (Time Limits & Reloading).
+patches/options_menu.py — Title-screen Options Overlay (Time Limits & Gun Reload).
 
-Opens a sleek, Technocop-styled cyber-HUD overlay directly over the title screen
+Opens a compact, Technocop-styled cyber-HUD overlay directly over the title screen
 when the player presses Start (above the TECHNOCOP / RE-SLOPPED logo), allowing
 quick selection of:
   - > START (default cursor row — pressing Start twice launches immediately)
   - TIME LIMITS: ADJUSTED | ORIGINAL | OFF
-  - RELOADING:   AUTOMATIC | NONE
+  - GUN RELOAD:  AUTOMATIC | NONE
 
 How it works:
   - Stores options in unused low RAM ($FF0068..$FF006B), which is cleared to 0
@@ -15,24 +15,24 @@ How it works:
     touched by LZW decompression ($FF2E5A..) or gameplay:
       * $FF0068 (word): opt_time_limit  (0=Adjusted, 1=Original, 2=Off)
       * $FF006A (word): opt_reload_mode (0=Automatic, 1=None)
-  - Extracts the 15 needed uppercase glyphs directly from Technocop's native
-    8x8 split-stencil arcade font ($07F806) in two Palette 0 styles:
-      * Silver-white ($AAA with $444 shadow) for labels & unselected options
-      * Bright Technocop gold ($0EE with $028 amber shadow) for active/selected
-    plus a deep midnight-navy interior ($400), double-bevel cyber-blue/gold
-    border, gold cursor '>', and 2px gold underline bar — 41 tiles total
-    uploaded to free VRAM $F600..$FB1F (tiles $7B0..$7D8), using Palette 0
-    with ZERO CRAM modifications.
-  - Draws the 38x11-tile overlay on Plane A ($C000, cols 1..38, rows 5..15,
-    high priority $8000) so it sits cleanly above the TECHNOCOP / RE-SLOPPED
-    logo with zero sprite-limit contention and fades out naturally via $00045C.
+  - Uses Technocop's native 4x7 narrow HUD bitmap font ($001406, 2 glyphs packed
+    per 8x8 tile) so the overlay is crisp, compact, and centered in a 24x12-tile
+    (192x96 px) cyber-terminal frame (cols 8..31, rows 5..16) with generous view
+    of the title artwork around it:
+      * Palette 0: deep midnight-navy interior ($400), cyber-blue double bevel
+        with gold corner brackets, silver-white ($AAA) labels & unselected values
+      * Palette 3: RE-SLOPPED neon pink ($C6E/$EAE) for selected values, 2px
+        underline, and '>' cursor (reusing Palette 3's unused index 14 = $0400
+        for a seamless midnight-navy background)
+  - Deduplicates all 2-character tile pairs and uploads them into free VRAM
+    $F600..$FFFF (well within the 80-tile budget).
   - Hooks $0337E4 (immediately after the title Start-wait loop exits, before
     $00045C fade-out). Keeps title audio (and RE-SLOPPED flash-on if Start was
     pressed early) running smoothly, edge-detects D-pad input, and plays crisp
     SN76489 PSG menu blips via tools/psg_sfx.py.
 
-Cross-references: docs/MEMORY_MAP.md ($0003C2, $000402, $00045C, $000638,
-$025072, $0337D2, $0337E4, $07F806, $FF0000, $FF161A, $FF2640, $FFFC00).
+Cross-references: docs/MEMORY_MAP.md ($000402, $00045C, $000638, $001406,
+$025072, $0337D2, $0337E4, $FF0000, $FF0068, $FF006A, $FF161A, $FF2640).
 """
 
 import struct
@@ -48,8 +48,8 @@ from tools.rom_lib import RomImage
 
 NAME = "Title Screen Options Overlay"
 DESCRIPTION = (
-    "Opens an arcade-styled options overlay on title Start press to configure "
-    "Time Limits (Adjusted / Original / Off) and Reloading (Automatic / None)."
+    "Opens a compact arcade-styled options overlay on title Start press to configure "
+    "Time Limits (Adjusted / Original / Off) and Gun Reload (Automatic / None)."
 )
 
 # Runtime option words in unused low RAM ($FF0068..$FF006B, outside $032E9E clear & LZW)
@@ -57,21 +57,23 @@ RAM_OPT_TIME_LIMIT = 0x00FF0068   # word: 0=Adjusted, 1=Original, 2=Off
 RAM_OPT_RELOAD_MODE = 0x00FF006A  # word: 0=Automatic, 1=None
 
 # Temporary overlay state in dead title scratch RAM ($FF2E5E..$FF2E63)
-RAM_MENU_CURSOR = 0x00FF2E5E      # word: 0=START, 1=TIME LIMITS, 2=RELOADING
+RAM_MENU_CURSOR = 0x00FF2E5E      # word: 0=START, 1=TIME LIMITS, 2=GUN RELOAD
 RAM_MENU_PREV_DPAD = 0x00FF2E60   # word: previous frame's D-pad bits ($0F)
 RAM_MENU_DIRTY = 0x00FF2E62       # word: non-zero => redraw dynamic rows next VBlank
 
 # Overlay geometry on Plane A ($C000, 64x32 tilemap, 40x28 visible)
-BOX_COL = 1       # Leftmost border column (cols 1..38 = 38 tiles = 304 px, 8 px L/R margins)
-BOX_WIDTH = 38
-BOX_TOP_ROW = 5   # Rows 5..16 (Y = 40..135, cleanly above TECHNOCOP at Y = 154)
+# 24x11 tiles = 192x88 px, centered horizontally (cols 8..31, 64 px L/R margins)
+# and vertically above TECHNOCOP (rows 5..15, Y = 40..127; TECHNOCOP at Y = 154)
+BOX_COL = 8
+BOX_WIDTH = 24
+BOX_TOP_ROW = 5
 
-# VRAM destination for our 41 custom 4bpp tiles ($F600..$FB1F = tiles $7B0..$7D8)
+# VRAM destination for deduplicated 4bpp tiles ($F600..$FFFF = 80 free tiles: $7B0..$7FF)
 VRAM_TILE_BASE_ADDR = 0xF600
 VRAM_TILE_BASE_IDX = VRAM_TILE_BASE_ADDR // 32  # 0x07B0
+MAX_VRAM_TILES = 80
 
 # Palette 0 color indices (box interior, cyber-blue border, silver labels & unselected):
-COL_SHADOW_DARK = 1   # $444 steel gray (silver text drop shadow)
 COL_BG_NAVY = 2       # $400 deep midnight navy (panel interior)
 COL_BLUE_MID = 3      # $800 royal blue (border shadow bevel)
 COL_BLUE_BRIGHT = 4   # $A02 electric blue (border body)
@@ -83,31 +85,11 @@ COL_GOLD_LIGHT = 15   # $0EE bright yellow-gold (corner specular)
 
 # Palette 3 color indices (RE-SLOPPED neon pink for selected options, underline & cursor):
 # Index 14 is unused by RE-SLOPPED/copyright and set to $0400 (matching Palette 0 navy bg).
-P3_SHADOW_PLUM = 5    # $608 deep magenta-plum (selected text drop shadow)
 P3_MAGENTA_HOT = 8    # $A0E electric magenta (cursor shadow)
 P3_PINK_HOT = 9       # $A2E hot neon pink (underline shadow)
 P3_PINK_NEON = 10     # $C6E vibrant RE-SLOPPED neon pink (selected text)
 P3_PINK_BRIGHT = 12   # $EAE bright electric pink (cursor & underline highlight)
 P3_BG_NAVY = 14       # $400 deep midnight navy (seamless match with Palette 0 idx 2)
-
-# Unique uppercase letters used across all overlay text (16 glyphs)
-USED_LETTERS = "ACDEFGIJLMNORSTU"
-
-# Tile index offsets relative to VRAM_TILE_BASE_IDX
-T_BG = 0
-T_TL = 1
-T_T = 2
-T_TR = 3
-T_L = 4
-T_R = 5
-T_BL = 6
-T_B = 7
-T_BR = 8
-T_CURSOR = 9
-T_UNDERLINE = 10
-T_SILVER_BASE = 11
-T_GOLD_BASE = 11 + len(USED_LETTERS)  # 26
-TOTAL_TILES = T_GOLD_BASE + len(USED_LETTERS)  # 41
 
 # PSG SFX attenuation offset (gentle, crisp menu blips)
 MENU_SFX_ATTEN = 7
@@ -129,22 +111,88 @@ def _pack_4bpp_tile(rows: list[list[int]]) -> bytes:
     return bytes(out)
 
 
-def _recolor_native_glyph(rom: RomImage, letter: str, fg: int, shadow: int, bg: int) -> bytes:
-    """Extract an 8x8 glyph from Technocop's $07F806 font and recolor its 4bpp pixels."""
-    idx = ord(letter) - ord("A")
-    src = rom.data[0x07F806 + idx * 32 : 0x07F806 + (idx + 1) * 32]
-    out = bytearray(32)
-    for i, b in enumerate(src):
-        hi = (b >> 4) & 0xF
-        lo = b & 0xF
-        nhi = fg if hi == 15 else (shadow if hi == 11 else bg)
-        nlo = fg if lo == 15 else (shadow if lo == 11 else bg)
-        out[i] = (nhi << 4) | nlo
-    return bytes(out)
+def _extract_hud_glyph_4x8(rom: RomImage, ch: str, fg: int, bg: int) -> list[list[int]]:
+    """
+    Extract a 4x7 glyph from Technocop's native HUD font ($001406) and pad row 7
+    with `bg` to form a 4x8 pixel half-tile. Supports 'A'-'Z' and ' '.
+    """
+    if ch == " ":
+        return [[bg] * 4 for _ in range(8)]
+    idx = ord(ch) - ord("A")
+    off = 0x001406 + idx * 14
+    rows: list[list[int]] = []
+    for r in range(7):
+        b0, b1 = rom.data[off + r * 2], rom.data[off + r * 2 + 1]
+        px = [(b0 >> 4) & 0xF, b0 & 0xF, (b1 >> 4) & 0xF, b1 & 0xF]
+        rows.append([fg if v == 5 else bg for v in px])
+    rows.append([bg] * 4)
+    return rows
 
 
-def _build_overlay_tiles(rom: RomImage) -> bytes:
-    """Build all 41 4bpp tiles (interior, double-bevel cyber border, cursor, underline, fonts)."""
+def _pack_hud_pair(rom: RomImage, left_ch: str, right_ch: str, fg: int, bg: int) -> bytes:
+    """Pack two 4x8 HUD font glyphs side-by-side into one 8x8 Genesis 4bpp tile."""
+    lg = _extract_hud_glyph_4x8(rom, left_ch, fg, bg)
+    rg = _extract_hud_glyph_4x8(rom, right_ch, fg, bg)
+    return _pack_4bpp_tile([lg[r] + rg[r] for r in range(8)])
+
+
+class _TileAtlas:
+    """Deduplicating tile atlas for the overlay (fits within 80 VRAM tiles at $F600)."""
+
+    def __init__(self, rom: RomImage) -> None:
+        self.rom = rom
+        self.tiles: list[bytes] = []
+        self.key_to_idx: dict[tuple, int] = {}
+
+    def add(self, key: tuple, tile_bytes: bytes) -> int:
+        if key not in self.key_to_idx:
+            idx = len(self.tiles)
+            self.tiles.append(tile_bytes)
+            self.key_to_idx[key] = idx
+        return self.key_to_idx[key]
+
+    def nt_word(self, rel_idx: int, pal: int = 0) -> int:
+        return 0x8000 | ((pal & 3) << 13) | (VRAM_TILE_BASE_IDX + rel_idx)
+
+    def pair_nt(self, pair: str, is_selected: bool) -> int:
+        assert len(pair) == 2
+        if pair == "  ":
+            return self.nt_word(self.key_to_idx[("bg",)], pal=0)
+        pal = 3 if is_selected else 0
+        fg = P3_PINK_NEON if is_selected else COL_SILVER
+        bg = P3_BG_NAVY if is_selected else COL_BG_NAVY
+        key = ("pair", pair, pal)
+        if key not in self.key_to_idx:
+            self.add(key, _pack_hud_pair(self.rom, pair[0], pair[1], fg, bg))
+        return self.nt_word(self.key_to_idx[key], pal=pal)
+
+    def underline_nt(self, mask_bits: tuple[int, int]) -> int:
+        """
+        Build/reuse a 2px RE-SLOPPED pink underline tile for a 2-char cell.
+        `mask_bits` = (left_mode, right_mode) where mode is:
+          0 = blank, 1 = start of word (x=1..3), 2 = continuation (x=0..3).
+        """
+        key = ("ul", mask_bits)
+        if key not in self.key_to_idx:
+            PB, PK, PH = P3_BG_NAVY, P3_PINK_BRIGHT, P3_PINK_HOT
+            row0, row1 = [], []
+            for mode in mask_bits:
+                if mode == 0:
+                    row0.extend([PB, PB, PB, PB])
+                    row1.extend([PB, PB, PB, PB])
+                elif mode == 1:
+                    row0.extend([PB, PK, PK, PK])
+                    row1.extend([PB, PH, PH, PH])
+                else:
+                    row0.extend([PK, PK, PK, PK])
+                    row1.extend([PH, PH, PH, PH])
+            grid = [row0, row1] + [[PB] * 8 for _ in range(6)]
+            self.add(key, _pack_4bpp_tile(grid))
+        return self.nt_word(self.key_to_idx[key], pal=3)
+
+
+def _init_static_tiles(atlas: _TileAtlas) -> None:
+    """Register the solid interior, 8 border tiles, and compact '>' cursor."""
     B = COL_BG_NAVY
     D = COL_BLUE_MID
     M = COL_BLUE_BRIGHT
@@ -153,13 +201,9 @@ def _build_overlay_tiles(rom: RomImage) -> bytes:
     Y = COL_GOLD_LIGHT
     A = COL_GOLD_DARK
 
-    tiles: list[bytes] = []
+    atlas.add(("bg",), _pack_4bpp_tile([[B] * 8 for _ in range(8)]))
 
-    # 0: Solid midnight-navy interior
-    tiles.append(_pack_4bpp_tile([[B] * 8 for _ in range(8)]))
-
-    # 1: Top-left corner (gold cyber bracket + blue bevel)
-    tiles.append(_pack_4bpp_tile([
+    atlas.add(("tl",), _pack_4bpp_tile([
         [0, 0, 0, 0, 0, 0, 0, 0],
         [0, Y, Y, Y, Y, G, H, H],
         [0, Y, G, A, A, M, M, M],
@@ -169,21 +213,10 @@ def _build_overlay_tiles(rom: RomImage) -> bytes:
         [0, H, M, D, B, B, B, B],
         [0, H, M, D, B, B, B, B],
     ]))
-
-    # 2: Top horizontal border
-    tiles.append(_pack_4bpp_tile([
-        [0] * 8,
-        [H] * 8,
-        [M] * 8,
-        [D] * 8,
-        [B] * 8,
-        [B] * 8,
-        [B] * 8,
-        [B] * 8,
+    atlas.add(("t",), _pack_4bpp_tile([
+        [0] * 8, [H] * 8, [M] * 8, [D] * 8, [B] * 8, [B] * 8, [B] * 8, [B] * 8,
     ]))
-
-    # 3: Top-right corner
-    tiles.append(_pack_4bpp_tile([
+    atlas.add(("tr",), _pack_4bpp_tile([
         [0, 0, 0, 0, 0, 0, 0, 0],
         [H, H, G, Y, Y, Y, Y, 0],
         [M, M, M, A, A, G, Y, 0],
@@ -193,15 +226,9 @@ def _build_overlay_tiles(rom: RomImage) -> bytes:
         [B, B, B, B, D, M, H, 0],
         [B, B, B, B, D, M, H, 0],
     ]))
-
-    # 4: Left vertical border
-    tiles.append(_pack_4bpp_tile([[0, H, M, D, B, B, B, B] for _ in range(8)]))
-
-    # 5: Right vertical border
-    tiles.append(_pack_4bpp_tile([[B, B, B, B, D, M, H, 0] for _ in range(8)]))
-
-    # 6: Bottom-left corner
-    tiles.append(_pack_4bpp_tile([
+    atlas.add(("l",), _pack_4bpp_tile([[0, H, M, D, B, B, B, B] for _ in range(8)]))
+    atlas.add(("r",), _pack_4bpp_tile([[B, B, B, B, D, M, H, 0] for _ in range(8)]))
+    atlas.add(("bl",), _pack_4bpp_tile([
         [0, H, M, D, B, B, B, B],
         [0, H, M, D, B, B, B, B],
         [0, G, M, B, B, B, B, B],
@@ -211,21 +238,10 @@ def _build_overlay_tiles(rom: RomImage) -> bytes:
         [0, Y, Y, Y, Y, G, H, H],
         [0, 0, 0, 0, 0, 0, 0, 0],
     ]))
-
-    # 7: Bottom horizontal border
-    tiles.append(_pack_4bpp_tile([
-        [B] * 8,
-        [B] * 8,
-        [B] * 8,
-        [B] * 8,
-        [D] * 8,
-        [M] * 8,
-        [H] * 8,
-        [0] * 8,
+    atlas.add(("b",), _pack_4bpp_tile([
+        [B] * 8, [B] * 8, [B] * 8, [B] * 8, [D] * 8, [M] * 8, [H] * 8, [0] * 8,
     ]))
-
-    # 8: Bottom-right corner
-    tiles.append(_pack_4bpp_tile([
+    atlas.add(("br",), _pack_4bpp_tile([
         [B, B, B, B, D, M, H, 0],
         [B, B, B, B, D, M, H, 0],
         [B, B, B, B, B, M, G, 0],
@@ -236,101 +252,110 @@ def _build_overlay_tiles(rom: RomImage) -> bytes:
         [0, 0, 0, 0, 0, 0, 0, 0],
     ]))
 
-    # 9: Crisp arcade cursor '>' in RE-SLOPPED neon pink (Palette 3), 3 px gap before text
-    PB = P3_BG_NAVY
-    PK = P3_PINK_BRIGHT
-    PM = P3_MAGENTA_HOT
-    PH = P3_PINK_HOT
-    tiles.append(_pack_4bpp_tile([
-        [PK, PK, PB, PB, PB, PB, PB, PB],
-        [PM, PK, PK, PB, PB, PB, PB, PB],
-        [PB, PM, PK, PK, PB, PB, PB, PB],
-        [PB, PB, PM, PK, PK, PB, PB, PB],
-        [PB, PM, PK, PK, PM, PB, PB, PB],
-        [PM, PK, PK, PM, PB, PB, PB, PB],
-        [PK, PK, PM, PB, PB, PB, PB, PB],
-        [PM, PM, PB, PB, PB, PB, PB, PB],
+    # Compact 4x7-matched '>' cursor in right half of its 8x8 cell (x=4..6, leaving
+    # x=7 blank + next glyph's x=0 blank = crisp 2 px gap before first letter!)
+    PB, PK, PM = P3_BG_NAVY, P3_PINK_BRIGHT, P3_MAGENTA_HOT
+    atlas.add(("cursor",), _pack_4bpp_tile([
+        [PB, PB, PB, PB, PK, PB, PB, PB],
+        [PB, PB, PB, PB, PM, PK, PB, PB],
+        [PB, PB, PB, PB, PB, PM, PK, PB],
+        [PB, PB, PB, PB, PB, PB, PK, PB],
+        [PB, PB, PB, PB, PB, PM, PK, PB],
+        [PB, PB, PB, PB, PM, PK, PB, PB],
+        [PB, PB, PB, PB, PK, PB, PB, PB],
+        [PB, PB, PB, PB, PB, PB, PB, PB],
     ]))
 
-    # 10: Crisp 2px RE-SLOPPED neon-pink underline bar (Palette 3)
-    tiles.append(_pack_4bpp_tile([
-        [PK] * 8,
-        [PH] * 8,
-        [PB] * 8,
-        [PB] * 8,
-        [PB] * 8,
-        [PB] * 8,
-        [PB] * 8,
-        [PB] * 8,
-    ]))
 
-    # 11..26: Silver-white font glyphs (Palette 0 — labels & unselected options)
-    for ch in USED_LETTERS:
-        tiles.append(_recolor_native_glyph(rom, ch, COL_SILVER, COL_SHADOW_DARK, COL_BG_NAVY))
-
-    # 27..42: RE-SLOPPED neon-pink font glyphs (Palette 3 — selected option & active START)
-    for ch in USED_LETTERS:
-        tiles.append(_recolor_native_glyph(rom, ch, P3_PINK_NEON, P3_SHADOW_PLUM, P3_BG_NAVY))
-
-    assert len(tiles) == TOTAL_TILES
-    return b"".join(tiles)
-
-
-def _nt_word(rel_tile: int, pal: int = 0) -> int:
-    """Plane A nametable word: high priority ($8000), palette `pal` (0..3), no flip."""
-    return 0x8000 | ((pal & 3) << 13) | (VRAM_TILE_BASE_IDX + rel_tile)
-
-
-def _make_interior_row(segments: list[tuple[int, str, bool]], cursor: bool = False) -> bytes:
+def _make_text_row(
+    atlas: _TileAtlas,
+    segments: list[tuple[int, str, bool]],
+    cursor: bool = False,
+) -> bytes:
     """
-    Build a 38-word Plane A row (left border + 36 interior tiles + right border).
-    `segments` is a list of `(col_offset_from_box_left, text, is_selected)`.
-    Content is horizontally centered inside cols 1..36 (cursor at col 2, text starting at col 3,
-    longest line ending at col 35 -> exact 1-tile padding on both left and right).
+    Build a 24-word Plane A row using 4x7 HUD font pairs inside the 22 interior tiles
+    (44 half-tile character slots 0..43).
+    Content sits at slots 3..40 (cursor '>' at slot 3, text starting at slot 4,
+    longest line ending at slot 40 -> exact 12 px padding on both left and right!).
+    All segment start slots must be EVEN so each 8x8 tile has a single palette.
     """
-    row = [_nt_word(T_BG, pal=0)] * BOX_WIDTH
-    row[0] = _nt_word(T_L, pal=0)
-    row[BOX_WIDTH - 1] = _nt_word(T_R, pal=0)
-    if cursor:
-        row[2] = _nt_word(T_CURSOR, pal=3)
-    for col, text, is_selected in segments:
-        base = T_GOLD_BASE if is_selected else T_SILVER_BASE
-        pal = 3 if is_selected else 0
+    interior_chars = [" "] * ((BOX_WIDTH - 2) * 2)  # 44 half-tile slots
+    interior_sel = [False] * ((BOX_WIDTH - 2) * 2)
+    for slot, text, is_sel in segments:
+        assert slot % 2 == 0, f"Segment {text!r} must start on even half-tile slot, got {slot}"
         for i, ch in enumerate(text):
-            if ch == " ":
-                row[col + i] = _nt_word(T_BG, pal=0)
-            elif ch == "_":
-                row[col + i] = _nt_word(T_UNDERLINE, pal=3)
-            else:
-                row[col + i] = _nt_word(base + USED_LETTERS.index(ch), pal=pal)
+            interior_chars[slot + i] = ch
+            interior_sel[slot + i] = is_sel
+
+    row = [atlas.nt_word(atlas.key_to_idx[("bg",)], pal=0)] * BOX_WIDTH
+    row[0] = atlas.nt_word(atlas.key_to_idx[("l",)], pal=0)
+    row[BOX_WIDTH - 1] = atlas.nt_word(atlas.key_to_idx[("r",)], pal=0)
+
+    for t in range(BOX_WIDTH - 2):
+        s = t * 2
+        if cursor and s == 2:
+            row[1 + t] = atlas.nt_word(atlas.key_to_idx[("cursor",)], pal=3)
+        else:
+            pair = interior_chars[s] + interior_chars[s + 1]
+            sel = interior_sel[s] or interior_sel[s + 1]
+            row[1 + t] = atlas.pair_nt(pair, sel)
+
     return b"".join(struct.pack(">H", w) for w in row)
 
 
-def _build_row_tables() -> dict[str, bytes]:
-    """Precompute all static & dynamic 38-word Plane A rows for zero-bug 68k rendering."""
+def _make_underline_row(atlas: _TileAtlas, start_slot: int, length: int) -> bytes:
+    """Build a 24-word Plane A underline row aligned pixel-for-pixel under a HUD word."""
+    assert start_slot % 2 == 0
+    modes = [0] * ((BOX_WIDTH - 2) * 2)
+    for i in range(length):
+        modes[start_slot + i] = 1 if i == 0 else 2
+
+    row = [atlas.nt_word(atlas.key_to_idx[("bg",)], pal=0)] * BOX_WIDTH
+    row[0] = atlas.nt_word(atlas.key_to_idx[("l",)], pal=0)
+    row[BOX_WIDTH - 1] = atlas.nt_word(atlas.key_to_idx[("r",)], pal=0)
+    for t in range(BOX_WIDTH - 2):
+        m = (modes[t * 2], modes[t * 2 + 1])
+        if m != (0, 0):
+            row[1 + t] = atlas.underline_nt(m)
+    return b"".join(struct.pack(">H", w) for w in row)
+
+
+def _build_overlay_assets(rom: RomImage) -> tuple[bytes, dict[str, bytes]]:
+    """Build deduplicated 4bpp tile atlas and all static & dynamic 24-word Plane A rows."""
+    atlas = _TileAtlas(rom)
+    _init_static_tiles(atlas)
+
     top_border = (
-        [_nt_word(T_TL)] + [_nt_word(T_T)] * (BOX_WIDTH - 2) + [_nt_word(T_TR)]
+        [atlas.nt_word(atlas.key_to_idx[("tl",)])]
+        + [atlas.nt_word(atlas.key_to_idx[("t",)])] * (BOX_WIDTH - 2)
+        + [atlas.nt_word(atlas.key_to_idx[("tr",)])]
     )
     bot_border = (
-        [_nt_word(T_BL)] + [_nt_word(T_B)] * (BOX_WIDTH - 2) + [_nt_word(T_BR)]
+        [atlas.nt_word(atlas.key_to_idx[("bl",)])]
+        + [atlas.nt_word(atlas.key_to_idx[("b",)])] * (BOX_WIDTH - 2)
+        + [atlas.nt_word(atlas.key_to_idx[("br",)])]
     )
-    blank = _make_interior_row([])
+    blank = _make_text_row(atlas, [])
 
-    # Row 7: START (indexed by active: 0=inactive, 1=cursor here)
+    # Row 7: START (cursor at slot 3, "START" at slots 4..8)
     rows_start = b"".join([
-        _make_interior_row([(3, "START", False)], cursor=False),
-        _make_interior_row([(3, "START", True)], cursor=True),
+        _make_text_row(atlas, [(4, "START", False)], cursor=False),
+        _make_text_row(atlas, [(4, "START", True)], cursor=True),
     ])
 
-    # Row 10: TIME LIMITS (indexed by cursor_on_row * 3 + opt_time_limit)
-    # Columns: >@2, "TIME LIMITS"@3..13, "ADJUSTED"@15..22, "ORIGINAL"@24..31, "OFF"@33..35
+    # Row 10: TIME LIMITS
+    # Half-tile slots (0..43):
+    #   > @ 3 | "TIME LIMITS" @ 4..14 | 3 spaces | "ADJUSTED" @ 18..25 |
+    #   2 spaces | "ORIGINAL" @ 28..35 | 2 spaces | "OFF" @ 38..40
+    # Left padding = 3 half-tiles (12 px), Right padding = 3 half-tiles (12 px).
     rows_time = b"".join([
-        _make_interior_row(
+        _make_text_row(
+            atlas,
             [
-                (3, "TIME LIMITS", False),
-                (15, "ADJUSTED", opt == 0),
-                (24, "ORIGINAL", opt == 1),
-                (33, "OFF", opt == 2),
+                (4, "TIME LIMITS", False),
+                (18, "ADJUSTED", opt == 0),
+                (28, "ORIGINAL", opt == 1),
+                (38, "OFF", opt == 2),
             ],
             cursor=bool(cur),
         )
@@ -338,21 +363,22 @@ def _build_row_tables() -> dict[str, bytes]:
         for opt in (0, 1, 2)
     ])
 
-    # Row 11: TIME LIMITS underline (indexed by opt_time_limit = 0..2)
     rows_time_ul = b"".join([
-        _make_interior_row([(15, "_" * 8, True)]),
-        _make_interior_row([(24, "_" * 8, True)]),
-        _make_interior_row([(33, "_" * 3, True)]),
+        _make_underline_row(atlas, 18, 8),
+        _make_underline_row(atlas, 28, 8),
+        _make_underline_row(atlas, 38, 3),
     ])
 
-    # Row 13: GUN RELOAD (indexed by cursor_on_row * 2 + opt_reload_mode)
-    # Columns: >@2, "GUN RELOAD"@3..12, "AUTOMATIC"@15..23, "NONE"@25..28
+    # Row 13: GUN RELOAD
+    # Half-tile slots (0..43):
+    #   > @ 3 | "GUN RELOAD" @ 4..13 | "AUTOMATIC" @ 18..26 | "NONE" @ 30..33
     rows_reload = b"".join([
-        _make_interior_row(
+        _make_text_row(
+            atlas,
             [
-                (3, "GUN RELOAD", False),
-                (15, "AUTOMATIC", opt == 0),
-                (25, "NONE", opt == 1),
+                (4, "GUN RELOAD", False),
+                (18, "AUTOMATIC", opt == 0),
+                (30, "NONE", opt == 1),
             ],
             cursor=bool(cur),
         )
@@ -360,13 +386,16 @@ def _build_row_tables() -> dict[str, bytes]:
         for opt in (0, 1)
     ])
 
-    # Row 14: GUN RELOAD underline (indexed by opt_reload_mode = 0..1)
     rows_reload_ul = b"".join([
-        _make_interior_row([(15, "_" * 9, True)]),
-        _make_interior_row([(25, "_" * 4, True)]),
+        _make_underline_row(atlas, 18, 9),
+        _make_underline_row(atlas, 30, 4),
     ])
 
-    return {
+    assert len(atlas.tiles) <= MAX_VRAM_TILES, (
+        f"Overlay used {len(atlas.tiles)} tiles, exceeds free VRAM budget ({MAX_VRAM_TILES})"
+    )
+
+    tables = {
         "top": b"".join(struct.pack(">H", w) for w in top_border),
         "bot": b"".join(struct.pack(">H", w) for w in bot_border),
         "blank": blank,
@@ -376,6 +405,7 @@ def _build_row_tables() -> dict[str, bytes]:
         "reload": rows_reload,
         "reload_ul": rows_reload_ul,
     }
+    return b"".join(atlas.tiles), tables
 
 
 def _build_psg_sfx() -> tuple[bytes, bytes, bytes]:
@@ -383,22 +413,17 @@ def _build_psg_sfx() -> tuple[bytes, bytes, bytes]:
     def v(ch: int, atten: int) -> list[int]:
         return psg_vol(ch, atten, MENU_SFX_ATTEN)
 
-    # Short clean high-tech blip for Up/Down cursor move (3 frames = 50 ms)
     sfx_move = encode_psg_script([
         v(1, 15) + v(2, 15) + v(3, 15) + psg_tone(0, 140) + v(0, 2),
         psg_tone(0, 118) + v(0, 5),
         v(0, 10),
     ])
-
-    # Crisp 2-step pitch blip for Left/Right option toggle (4 frames = 67 ms)
     sfx_toggle = encode_psg_script([
         v(1, 15) + v(2, 15) + v(3, 15) + psg_tone(0, 128) + v(0, 2),
         psg_tone(0, 96) + v(0, 2),
         psg_tone(0, 86) + v(0, 6),
         v(0, 11),
     ])
-
-    # Clean 2-note cyber confirm chime for Start (7 frames = 117 ms)
     sfx_confirm = encode_psg_script([
         v(1, 15) + v(2, 15) + v(3, 15) + psg_tone(0, 112) + v(0, 1),
         psg_tone(0, 112) + v(0, 4),
@@ -422,13 +447,12 @@ def apply(rom: RomImage) -> None:
     sfx_confirm_addr = rom.alloc(len(sfx_confirm), align=2)
     rom.write_bytes(sfx_confirm_addr, sfx_confirm)
 
-    # 3. Allocate 41 custom 4bpp tiles (1,312 bytes) and prebuilt Plane A row tables
-    tiles_bytes = _build_overlay_tiles(rom)
+    # 2. Build & allocate deduplicated 4bpp tiles and prebuilt 24-word Plane A row tables
+    tiles_bytes, tables = _build_overlay_assets(rom)
     tiles_addr = rom.alloc(len(tiles_bytes), align=2)
     rom.write_bytes(tiles_addr, tiles_bytes)
     tile_longs_m1 = (len(tiles_bytes) // 4) - 1
 
-    tables = _build_row_tables()
     tbl_addrs: dict[str, int] = {}
     for k, data in tables.items():
         addr = rom.alloc(len(data), align=2)
@@ -439,14 +463,13 @@ def apply(rom: RomImage) -> None:
     # if enabled, or vanilla $025072 otherwise) so RE-SLOPPED finishes flashing cleanly.
     title_tick_target = struct.unpack_from(">I", rom.data, 0x0337D4)[0]
 
-    # Precompute Plane A VDP write commands for rows 5..15 at col BOX_COL
     def row_cmd(r: int) -> int:
         return _vdp_vram_write_cmd(0xC000 + (r * 64 + BOX_COL) * 2)
 
     vram_tiles_cmd = _vdp_vram_write_cmd(VRAM_TILE_BASE_ADDR)
-    row_stride = BOX_WIDTH * 2  # 76 bytes per row
+    row_stride = BOX_WIDTH * 2  # 48 bytes per row
 
-    # 4. Options overlay main routine hooked at $0337E4 (replaces `move.w #$80, d3; moveq #0, d4`)
+    # 3. Options overlay main routine hooked at $0337E4 (replaces `move.w #$80, d3; moveq #0, d4`)
     overlay_cave = rom.alloc_asm(f"""
         movem.l d0-d4/a0-a1, -(sp)
 
@@ -460,7 +483,7 @@ def apply(rom: RomImage) -> None:
         move.w  #1, 0x{RAM_MENU_DIRTY:08X}.l
 
         /* Sync to VBlank, set Palette 3 idx 14 = $0400 (navy bg) in CRAM + staging,
-           upload 43 overlay tiles to VRAM $F600, and draw static frame rows */
+           upload overlay tiles to VRAM $F600, and draw static frame rows */
         bsr.w   .wait_vblank
         move.w  #0x0400, 0x00FF2106.l
         move.w  #0x8F02, 0x00C00004.l
@@ -485,13 +508,10 @@ def apply(rom: RomImage) -> None:
         move.l  #0x{row_cmd(BOX_TOP_ROW + 4):08X}, d0
         bsr.w   .write_row
         lea.l   0x{tbl_addrs['blank']:08X}.l, a0
-        move.l  #0x{row_cmd(BOX_TOP_ROW + 7):08X}, d0
-        bsr.w   .write_row
-        lea.l   0x{tbl_addrs['blank']:08X}.l, a0
-        move.l  #0x{row_cmd(BOX_TOP_ROW + 10):08X}, d0
+        move.l  #0x{row_cmd(BOX_TOP_ROW + 9):08X}, d0
         bsr.w   .write_row
         lea.l   0x{tbl_addrs['bot']:08X}.l, a0
-        move.l  #0x{row_cmd(BOX_TOP_ROW + 11):08X}, d0
+        move.l  #0x{row_cmd(BOX_TOP_ROW + 10):08X}, d0
         bsr.w   .write_row
 
         /* Play crisp open blip */
@@ -632,7 +652,7 @@ def apply(rom: RomImage) -> None:
         beq.b   .vb_spin
         rts
 
-    /* Helper: copy 38 nametable words from (a0) to VDP VRAM cmd d0 */
+    /* Helper: copy 24 nametable words from (a0) to VDP VRAM cmd d0 */
     .write_row:
         move.w  #0x8F02, 0x00C00004.l
         move.l  d0, 0x00C00004.l
@@ -642,7 +662,7 @@ def apply(rom: RomImage) -> None:
         dbra    d1, .wr_loop
         rts
 
-    /* Helper: redraw the 5 dynamic rows (START, TIME LIMITS + ul, RELOADING + ul) */
+    /* Helper: redraw the 5 dynamic rows (START, TIME LIMITS + ul, GUN RELOAD + ul) */
     .draw_dynamic_rows:
         /* Row 7: START */
         lea.l   0x{tbl_addrs['start']:08X}.l, a0
@@ -651,7 +671,7 @@ def apply(rom: RomImage) -> None:
         adda.w  #{row_stride}, a0
     .start_row_go:
         move.l  #0x{row_cmd(BOX_TOP_ROW + 2):08X}, d0
-        bsr.b   .write_row
+        bsr.w   .write_row
 
         /* Row 10: TIME LIMITS (index = (cursor == 1 ? 3 : 0) + opt_time) */
         move.w  0x{RAM_OPT_TIME_LIMIT:08X}.l, d2
@@ -673,7 +693,7 @@ def apply(rom: RomImage) -> None:
         move.l  #0x{row_cmd(BOX_TOP_ROW + 6):08X}, d0
         bsr.w   .write_row
 
-        /* Row 13: RELOADING (index = (cursor == 2 ? 2 : 0) + opt_reload) */
+        /* Row 12: GUN RELOAD (index = (cursor == 2 ? 2 : 0) + opt_reload) */
         move.w  0x{RAM_OPT_RELOAD_MODE:08X}.l, d2
         cmpi.w  #2, 0x{RAM_MENU_CURSOR:08X}.l
         bne.b   .reload_row_idx
@@ -682,15 +702,15 @@ def apply(rom: RomImage) -> None:
         mulu.w  #{row_stride}, d2
         lea.l   0x{tbl_addrs['reload']:08X}.l, a0
         adda.w  d2, a0
-        move.l  #0x{row_cmd(BOX_TOP_ROW + 8):08X}, d0
+        move.l  #0x{row_cmd(BOX_TOP_ROW + 7):08X}, d0
         bsr.w   .write_row
 
-        /* Row 14: RELOADING underline */
+        /* Row 13: GUN RELOAD underline */
         move.w  0x{RAM_OPT_RELOAD_MODE:08X}.l, d2
         mulu.w  #{row_stride}, d2
         lea.l   0x{tbl_addrs['reload_ul']:08X}.l, a0
         adda.w  d2, a0
-        move.l  #0x{row_cmd(BOX_TOP_ROW + 9):08X}, d0
+        move.l  #0x{row_cmd(BOX_TOP_ROW + 8):08X}, d0
         bsr.w   .write_row
         rts
     """)

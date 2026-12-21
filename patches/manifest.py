@@ -33,4 +33,6 @@ PATCHES: list[tuple[str, bool]] = [
     # Title screen branding & options overlay (keep options_menu after title_reslopped)
     ("title_reslopped", True),
     ("options_menu", True),
+    # Boss polish
+    ("stage1_boss_behavior", True),
 ]

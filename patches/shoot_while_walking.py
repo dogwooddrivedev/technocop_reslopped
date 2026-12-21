@@ -64,12 +64,14 @@ def apply(rom: RomImage) -> None:
         rts
     """)
 
-    # Use tighter_scroll_deadzone's shared helper if that patch ran earlier; else vanilla $5A/$B4
-    deadzone_fn = getattr(rom, "scroll_deadzone_fn", None)
-    if deadzone_fn is not None:
-        deadzone_asm = f"jsr     0x{deadzone_fn:08X}.l"
+    # Use tighter_scroll_deadzone's shared scroll-delta helper if that patch ran earlier; else vanilla $5A/$B4
+    scroll_delta_fn = getattr(rom, "scroll_delta_fn", None)
+    if scroll_delta_fn is not None:
+        scroll_update_asm = f"""
+        moveq   #{WALK_SHOOT_SPEED}, d2
+        jsr     0x{scroll_delta_fn:08X}.l"""
     else:
-        deadzone_asm = """
+        scroll_update_asm = f"""
         move.w  0x00FF1764.l, d2
         tst.w   d1
         bgt.b   .chk_right_edge
@@ -78,7 +80,15 @@ def apply(rom: RomImage) -> None:
         bra.b   .chk_scroll
     .chk_right_edge:
         subi.w  #0x00B4, d2
-    .chk_scroll:"""
+    .chk_scroll:
+        tst.w   d2
+        ble.b   .no_scroll
+        move.w  #{WALK_SHOOT_SPEED}, 0x00FF2514.l
+        cmpi.w  #10, d2
+        bge.b   .no_scroll
+        lsr.w   #1, d2
+        move.w  d2, 0x00FF2514.l
+    .no_scroll:"""
 
     # 2. Standing shoot-fire walk movement + ready-stance Down/A cancel ($02F478)
     shoot_fire_walk_hook = rom.alloc_asm(f"""
@@ -141,15 +151,7 @@ def apply(rom: RomImage) -> None:
     .facing_ok:
 
         /* Camera scroll deadzone + player_x update (mirrors $02EEF2..$02EF60) */
-        {deadzone_asm}
-        tst.w   d2
-        ble.b   .no_scroll
-        move.w  #{WALK_SHOOT_SPEED}, 0x00FF2514.l
-        cmpi.w  #10, d2
-        bge.b   .no_scroll
-        lsr.w   #1, d2
-        move.w  d2, 0x00FF2514.l
-    .no_scroll:
+        {scroll_update_asm}
         move.w  0x00FF1764.l, d2
         tst.w   d1
         bgt.b   .move_right

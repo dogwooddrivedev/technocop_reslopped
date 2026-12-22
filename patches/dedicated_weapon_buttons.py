@@ -18,9 +18,11 @@ What this patch changes:
   2. Hooks `$02EA94`:
      - B pressed -> sets `$FF257E = 0` and jumps to `$02F052` (unless a net shot is
        currently mid-animation in `$FF2542`).
-     - C pressed -> if no shot is mid-animation (`$FF2542 == 0`), standing (`$FF251A == 0`),
-       not reloading (`$FF179C == 0`), no net is in flight (`$FF2580 == 0`), and net ammo
-       is non-zero (`$FF179E > 0`), sets `$FF257E = $FFFF` and jumps to `$02F052`.
+     - C pressed -> if no shot is mid-animation (`$FF2542 == 0`), not reloading
+       (`$FF179C == 0`), no net is in flight (`$FF2580 == 0`), and net ammo is
+       non-zero (`$FF179E > 0`), sets `$FF257E = $FFFF` and jumps to `$02F052`.
+       Also NOPs vanilla's crouched-net stand-up abort at `$02F06E..$02F08D`
+       (`ALLOW_CROUCH_NET = True`) so the Net Gun fires cleanly while crouched.
   3. Optionally removes the 2.0s `"RELOADING"` lockout at `$02F0C0..$02F0D3`
      (`REMOVE_NET_LOCKOUT = True`) while keeping `$FF2580` (1 net in flight) and
      `$FF179E` (initialized to 5, never decremented in stock ROM) intact, so you can
@@ -55,6 +57,7 @@ DESCRIPTION = (
 
 # Tunable constants
 REMOVE_NET_LOCKOUT = True   # Set False to keep vanilla's 2.0s post-net reload lockout
+ALLOW_CROUCH_NET = True     # Set False to keep vanilla's stand-only Net Gun restriction
 NET_SFX_ATTEN_OFFSET = 7    # +7 steps = -14 dB (20% of max, matches animated_reload)
 
 
@@ -96,7 +99,12 @@ def apply(rom: RomImage) -> None:
     )
 
     # 2. Direct B=Magnum / C=Net dispatch at $02EA94..$02EAA1
-    cave_bc_fire = rom.alloc_asm("""
+    crouch_net_guard = (
+        ""
+        if ALLOW_CROUCH_NET
+        else "        tst.w   0x00FF251A.l\n        bne.s   .ignore\n"
+    )
+    cave_bc_fire = rom.alloc_asm(f"""
         move.w  0x00FF161A.l, d0
         btst    #4, d0
         bne.s   .want_magnum
@@ -106,7 +114,7 @@ def apply(rom: RomImage) -> None:
 
     .want_magnum:
         tst.w   0x00FF2542.l
-        beq.s   .set_magnum
+        ble.s   .set_magnum
         tst.w   0x00FF257E.l
         bne.s   .ignore
     .set_magnum:
@@ -115,10 +123,8 @@ def apply(rom: RomImage) -> None:
 
     .want_net:
         tst.w   0x00FF2542.l
-        bne.s   .ignore
-        tst.w   0x00FF251A.l
-        bne.s   .ignore
-        tst.w   0x00FF179C.l
+        bgt.s   .ignore
+{crouch_net_guard}        tst.w   0x00FF179C.l
         bne.s   .ignore
         tst.w   0x00FF2580.l
         bne.s   .ignore
@@ -140,6 +146,17 @@ def apply(rom: RomImage) -> None:
         0x02EAA2,
         expected=bytes.fromhex("08000004660005B2"),
     )
+
+    # 2b. Allow firing the Net Gun while crouched: remove vanilla's crouched-net abort
+    #     at $02F06E..$02F08D (tst.w $ff251a; beq; tst.w $ff257e; beq; move.w #1,$ff251c; bra)
+    if ALLOW_CROUCH_NET:
+        rom.nop_range(
+            0x02F06E,
+            0x02F08E,
+            expected=bytes.fromhex(
+                "4A7900FF251A670000184A7900FF257E6700000E33FC000100FF251C6000FA1C"
+            ),
+        )
 
     # 3. Remove 2.0s post-net "RELOADING" lockout ($02F0C0..$02F0D3), keeping $FF2580 guard
     if REMOVE_NET_LOCKOUT:

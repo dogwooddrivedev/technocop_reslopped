@@ -9,19 +9,23 @@ Vanilla behavior:
     $02E7CC dispatches to $02F478 / $02F562 and returns immediately before $02EE8C (walk),
     freezing the player completely in place for 6+ ticks per standing shot.
 
-Patched behavior (standing shots only; crouched shooting & elevators are untouched):
+Patched behavior (standing run-and-gun + crouched turn-around while firing; elevators untouched):
   1. $030412 (`latch_input_hook`): When standing ($FF253E == 0) and not on an elevator
      ($FF256C == 0), keeps Left/Right bits in $FF2546 (`andi.w #$8C, d1`) so $02B8C6 scrolls
      the camera smoothly while firing, while still masking Up so doors/elevators don't trigger.
-  2. $02F478 (`shoot_fire_walk_hook`): During standing aim/fire/ready-stance ($FF253E == 0,
-     $FF0022 == 0):
-     - If bullet already fired ($FF2542 <= 0) and Down or A is pressed, cancels ready-stance
-       immediately and jumps to $02EAD0 so the player can duck or dive-roll without waiting.
-     - Otherwise, if an unblocked Left/Right direction is held (wall-checked via $031014 and
-       $FF257A | $FF257C), syncs facing & L/R shoot pointers ($FF254C/$FF2528), updates
-       $FF2514 (scroll delta) and $FF1764 (player_x) using `tighter_scroll_deadzone`'s
-       shared helper (or vanilla $5A/$B4 if disabled), advances walk cycle $FF253A +
-       footstep SFX #$14, and tags `d5` with `$8000 | (walk_sid << 8)`.
+  2. $02F478 (`shoot_fire_walk_hook`):
+     - When crouched-shooting ($FF253E != 0, $FF0022 == 0): allows turning Left/Right in place
+       during aim, fire, and ready-stance cooldown by syncing $FF2528/$FF2582 and swapping the
+       L/R shoot/holster/muzzle tables ($FF2592/$FF2596, $FF259A/$FF259E, $FF2584/$FF2588) to
+       match $FF254C (`player_facing`).
+     - During standing aim/fire/ready-stance ($FF253E == 0, $FF0022 == 0):
+       * If bullet already fired ($FF2542 <= 0) and Down or A is pressed, cancels ready-stance
+         immediately and jumps to $02EAD0 so the player can duck or dive-roll without waiting.
+       * Otherwise, if an unblocked Left/Right direction is held (wall-checked via $031014 and
+         $FF257A | $FF257C), syncs facing & L/R shoot pointers ($FF254C/$FF2528), updates
+         $FF2514 (scroll delta) and $FF1764 (player_x) using `tighter_scroll_deadzone`'s
+         shared helper (or vanilla $5A/$B4 if disabled), advances walk cycle $FF253A +
+         footstep SFX #$14, and tags `d5` with `$8000 | (walk_sid << 8)`.
   3. $02F4C0 (`queue_shoot_sprite_hook`): ORs `d5` into `d0` before $030DFE so $FF0052 carries
      the composite tag `$8000 | (walk_sid << 8) | shoot_sid` (zero extra RAM needed).
   4. $02F5A6 (`stand_holster_hook`): If Left/Right/Down/A is held when entering standing
@@ -90,14 +94,30 @@ def apply(rom: RomImage) -> None:
         move.w  d2, 0x00FF2514.l
     .no_scroll:"""
 
-    # 2. Standing shoot-fire walk movement + ready-stance Down/A cancel ($02F478)
+    # 2. Shoot-fire hook ($02F478): crouched turn-around + standing walk movement & Down/A cancel
     shoot_fire_walk_hook = rom.alloc_asm(f"""
         moveq   #0, d5
-        tst.w   0x00FF253E.l
-        bne.w   .ret_no_walk
         tst.w   0x00FF0022.l
         bne.w   .ret_no_walk
+        tst.w   0x00FF253E.l
+        beq.b   .standing_shoot
 
+        /* Crouched shooting: sync sprite/muzzle/projectile facing with $FF254C (Left/Right) */
+        move.w  0x00FF254C.l, d3
+        beq.w   .ret_no_walk
+        /* Canonical check against $FF2582 (0 = Right, 1 = Left) to handle initial $FF2528 == 0 */
+        moveq   #0, d4
+        btst    #2, d3
+        beq.b   .crouch_want_right
+        moveq   #1, d4
+    .crouch_want_right:
+        move.w  d3, 0x00FF2528.l
+        cmp.w   0x00FF2582.l, d4
+        beq.w   .ret_no_walk
+        bsr.w   .swap_shoot_tables
+        bra.w   .ret_no_walk
+
+    .standing_shoot:
         /* Ready-stance cancel: if shot already fired ($FF2542 <= 0) and Down/A pressed, bail to $02EAD0 */
         tst.w   0x00FF2542.l
         bgt.b   .no_cancel
@@ -135,19 +155,15 @@ def apply(rom: RomImage) -> None:
     .dir_right:
         /* Sync facing & swap L/R shoot tables if player turned around mid-stance */
         move.w  d3, 0x00FF254C.l
-        cmp.w   0x00FF2528.l, d3
-        beq.b   .facing_ok
+        moveq   #0, d4
+        btst    #2, d3
+        beq.b   .stand_want_right
+        moveq   #1, d4
+    .stand_want_right:
         move.w  d3, 0x00FF2528.l
-        eori.w  #1, 0x00FF2582.l
-        move.l  0x00FF2592.l, d4
-        move.l  0x00FF2596.l, 0x00FF2592.l
-        move.l  d4, 0x00FF2596.l
-        move.l  0x00FF259A.l, d4
-        move.l  0x00FF259E.l, 0x00FF259A.l
-        move.l  d4, 0x00FF259E.l
-        move.l  0x00FF2584.l, d4
-        move.l  0x00FF2588.l, 0x00FF2584.l
-        move.l  d4, 0x00FF2588.l
+        cmp.w   0x00FF2582.l, d4
+        beq.b   .facing_ok
+        bsr.b   .swap_shoot_tables
     .facing_ok:
 
         /* Camera scroll deadzone + player_x update (mirrors $02EEF2..$02EF60) */
@@ -187,6 +203,19 @@ def apply(rom: RomImage) -> None:
 
     .ret_no_walk:
         move.w  0x00FF1764.l, d1
+        rts
+
+    .swap_shoot_tables:
+        eori.w  #1, 0x00FF2582.l
+        move.l  0x00FF2592.l, d4
+        move.l  0x00FF2596.l, 0x00FF2592.l
+        move.l  d4, 0x00FF2596.l
+        move.l  0x00FF259A.l, d4
+        move.l  0x00FF259E.l, 0x00FF259A.l
+        move.l  d4, 0x00FF259E.l
+        move.l  0x00FF2584.l, d4
+        move.l  0x00FF2588.l, 0x00FF2584.l
+        move.l  d4, 0x00FF2588.l
         rts
     """)
 

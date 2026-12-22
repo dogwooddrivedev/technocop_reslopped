@@ -1,6 +1,11 @@
 # Technocop Reslopped
 
-Nobody likes Technocop! If you describe it to sometone and show them
+Nobody likes Technocop! I remember seeing the screenshots in magazines and being baffled by the negative reviews. How could a game where you drive a Lambo and blast criminals into piles of gore not be the coolest thing ever?
+
+Almost 4 decades later, I finally got the chance to play it. Wow! Does it suck! Conceptually awesome, but the controls and other design decisions are death by a thousand papercuts. I'm sure the original team was working under budget and time constraints, as well as having to actually code it instead of giving direction to Gemini. Still, with just a tweak here or there ...
+
+It turned out to be 20+ tweaks, but I think I got it as good as it's gonna get without becoming a totally different game (or without my learning how to code™).
+
 
 > **Note:** No copyrighted ROM files are included in this repository. You must supply your own legally obtained copy of `Technocop (USA).md` (`CRC32: 7459AD06`, 512 KB) to build or patch.
 
@@ -9,8 +14,8 @@ Nobody likes Technocop! If you describe it to sometone and show them
 All changes are clean, toggleable Python/68000 patch modules registered in [`patches/manifest.py`](patches/manifest.py):
 
 ### Gameplay & Feel Improvements
-- **Snappy Hold-to-Duck** (`patches/snappy_hold_duck.py`) — Hold Down to crouch, release to stand immediately, with 2-tick (1 transition frame) transitions and instant mid-animation reversal.
-- **Snappy Shooting** (`patches/snappy_shoot.py`) — Removes sluggish gun-draw windup for crisp 2-tick standing/crouched first shots and trims standing holster to 1 tick.
+- **Snappy Shooting** (`patches/snappy_shoot.py`) — Removes gun-draw for faster first shots and trims holster animation.
+- **Snappy Hold-to-Duck** (`patches/snappy_hold_duck.py`) — Hold Down to crouch, release to stand immediately.
 - **Animated Magnum Reload** (`patches/animated_reload.py`, active by default) / **No Magnum Reload** (`patches/no_reload.py`, optional quick-switch) — Replaces vanilla's silent 1.33s Magnum reload lockout with a crisp 0.67s animated reload + custom SN76489 PSG `"CHK-CHIK!"` SFX that works while standing, walking (composited over walking legs), or crouched. Switch to unlimited shooting via `python3 tools/build.py --reload-mode unlimited` or by toggling `no_reload` / `animated_reload` in `patches/manifest.py`.
 - **60% Look-Ahead Camera** (`patches/tighter_scroll_deadzone.py`) — Keeps 60% of the screen (`192` px) in front of Technocop in both directions (`player_x = 112` facing right, `180` facing left), immediately sliding the camera smoothly whenever you turn around (even while standing still, crouched, or reloading) with far-left outdoor edge and indoor row guards, plus a `-4`-tile building-exit camera shift (`$02AAD0`).
 - **Shoot While Walking** (`patches/shoot_while_walking.py`) — Full run-and-gun movement, turning, and scrolling while firing standing shots (compositing the aiming/firing torso over animated walking legs, plus instant Down/A ready-stance cancel), and instant Left/Right turn-around while crouching and firing.

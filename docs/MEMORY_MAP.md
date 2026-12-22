@@ -64,6 +64,7 @@
 | `$FF16CE` | long | `driving_road_cursor` | `[verified]` | Pointer into current mission's road segment list; sentinel `$029B12` triggers `$FF16D2 = 1` and `$FF17C8 = $C8` at `$027340` |
 | `$FF16D2` | word | `driving_end_reached` | `[verified]` | Set to `1` once look-ahead road loader `$0272FE` hits end-of-road sentinel `$029B12` |
 | `$FF16EE` | long | `rng_state` | `[verified]` | 32-bit LFSR PRNG state updated by `$02A932` (`rng_next`) |
+| `$FF1712` | word | `pending_score_delta` | `[verified]` | Pending score/rank points added to HUD score (`$02B0D2` on-foot / `$02598E` driving); `+5` per enemy kill/net (`$02C486`/`$02E4B8`, gated by `$FF2606 == 0`), `+500` (`$1F4`) boss per orders (`$02FD38`), `+250` (`$FA`) boss wrong method (`$02FDD6`) |
 | `$FF1720` | word | `onfoot_odd_tick` | `[verified]` | 1-bit odd/even tick toggle flipped each on-foot tick at `$02DDF4` (`eori.w #1`); used to halve rates to 7.5 Hz (e.g. stamina regen at `$02F942`) |
 | `$FF172A` | word | `driving_recenter_flag` | `[verified]` | Set to `1` after spin-out ends (`$028AEE`); `$028AFA` slides car back to road center before clearing `$FF0022`; blocks `$029052` auto-pullover |
 | `$FF1734` | word | `mission_num` | `[verified]` | 1-indexed current mission number (`1..11`; initialized to `1` at `$032EBC`, final mission `11` = D.O.A. King Pin checked at `$02FD5A`) |
@@ -76,6 +77,8 @@
 | `$FF1778` | word | `timer_minutes` | `[verified]` | Shared HUD timer minutes (`0..9`); loaded from `$02A4A2[mission*8 + 4]` (driving, `$0256FA`) or `+ 5` (on-foot, `$02AA68`) |
 | `$FF177A` | word | `timer_seconds` | `[verified]` | Shared HUD timer seconds (`0..59`); cleared on mission start, wraps `0 -> 59` while decrementing `$FF1778` |
 | `$FF1782` | word | `driving_stage_banner_timer` | `[verified]` | `"STAGE #"` sky banner countdown (`$1E` = 30 ticks / 2.0 s -> 0 in `$028CE0`); tick `$1E` runs `$028D44` (`driving_mission_init`), tick `1` runs `$028DA4` (upgrade award / start hint) |
+| `$FF1794` | word | `onfoot_timeout_flag` | `[verified]` | Set to `1` at `$02FA58` when on-foot timer hits `0:00` inside a building (`$FF25AC != 0`) before locating the boss (`$FF1798 == 0`); prevents boss spawn (`$02B582`), unlocks exit (`$02E57A`), and shows `"TIME LIMIT EXCEEDED / CRIMINAL HAS ESCAPED"` (`$032C44`) |
+| `$FF1798` | word | `boss_located_flag` | `[verified]` | Set to `1` at `$02B606` when the stage boss spawns (`"SUSPECT LOCATED!"`, cleared on stage init `$028D58` and building entry `$02ACAC`); once non-zero, `$02FA46` suppresses the `0:00` timeout escape penalty |
 | `$FF179C` | word | `reload_timer` | `[verified]` | On-foot weapon reload lockout timer (ticks at 15 FPS). Set to `20` (`$14`) on every 10th Magnum shot (`$02F0F2`) or `30` (`$1E`) on Net Gun shot (`$02F0C0`); blocks B-button firing at `$02F098`; decremented in `$033570` and clears HUD message bar on reaching 0 |
 | `$FF179E` | word | `net_ammo` | `[verified]` | Net Gun ammo count (initialized to `5` at `$028D70` and `$02AF54`, tested at `$02F0B6`/`$02F624`, never decremented in stock ROM, and not shown on HUD) |
 | `$FF17A0` | word | `magnum_ammo` | `[verified]` | Magnum magazine counter (not shown on HUD). Initialized to `10` (`$0A`) at `$028D78` & `$02AEBE`; decremented at `$02F0E0`; resets to `10` and triggers `$FF179C = 20` on hitting 0 |
@@ -121,6 +124,8 @@
 | `$FF25A2` | word | `onfoot_pad_ud` | `[verified]` | Masked Up/Down bits (`$03`) of `$FF2546` stored by `$0303EA` |
 | `$FF25AC` | word | `scroll_left_override` | `[verified]` | Override flag allowing `$02E6F0` to scroll left even when `$FF0028 == 0` and `$FF002A == 0` |
 | `$FF25AE` | word | `player_health` | `[verified]` | On-foot health (`0..$90` = `0..144`; HUD bar at `$02B072` draws `health >> 1`, max `$48` = 72 px) |
+| `$FF25B0` | word | `boss_defeat_method` | `[verified]` | Pending boss resolution event consumed by `$02FD06` (`1` = killed, `2` = netted, `9` = escaped/failed); awards promotion/points (`$FF1712`), extra life (`$FF2628`), and `"RETURN TO VMAX"` (`$032606`) |
+| `$FF2606` | word | `onfoot_timer_zero` | `[verified]` | Set to `1` each tick in `$02F9E4` whenever `$FF1778:$FF177A == 0:00` or `$FF1794 != 0`; only effect when `$FF1794 == 0` is suppressing `+5` score points for killing/netting regular enemies (`$02C47C`/`$02E4AE`) |
 | `$FF261A` | word | `onfoot_rng_word` | `[verified]` | Per-tick RNG word written by `$02DE12` (`$02A932`); bit 3 (`$08`) gives enemy projectiles `dy = 1` downward drift at `$02DF28` |
 | `$FF2624` | word | `pickup_count` | `[verified]` | Number of 6-byte `(type, map_ptr)` entries stored in `$FF2BAC` (`$02E020`); capped at `40` by `onfoot_bugfixes` so entries cannot overflow into `$FF2C9C` (VBlank PCM audio mixer) |
 | `$FF2628` | word | `player_lives` | `[verified]` | Player lives (`0..5`; initialized to `5` at `$032ED4`, decremented on lethal hit at `$02F990`; rendered as the 5 red rectangles below the suspect portrait at `$02F84C` via VRAM `$FB02` tiles `$86AD` lit / `$86AE` dark; stock `$02F850` had `moveq #4, d4` typo fixed to `0` by `onfoot_bugfixes`) |
@@ -181,7 +186,7 @@
 | `$02B072` | `onfoot_draw_health_bar` | `[verified]` | Redraws on-foot HUD health bar from `$FF25AE >> 1` (max `$48` = 72 px) |
 | `$02B1EC` | `hud_print_ticker` | `[verified]` | Renders 30-char HUD status string from `a6` into `$FF8C12` buffer (used for `"RELOADING"` at `$032592` and blank clear at `$0325B2`) |
 | `$02B3B8` | `enemy_spawn_init` | `[verified]` | Allocates an enemy slot in `$FF28A8`/`$FF2A1C`, zero-clears all 50 bytes (`$00..$31`), and initializes enemy type (`d0 == $54` -> `$02B582` boss spawn: `$0E(a1)=$14`, `$16(a1)=1`, `$27(a1)=$0A` HP) |
-| `$02B8C6` | `onfoot_scroll_update` | `[verified]` | Checks Left (`bit 2`) / Right (`bit 3`) in `$FF2546` and calls `$02E6F0` (`scroll_left`) or `$02E776` (`scroll_right`) using `$FF2514` |
+| `$02B8C6` | `onfoot_scroll_update` | `[verified]` | Guards `$FF0022`/`$FF0038`, then at `$02B8DA` checks Left (`bit 2`) / Right (`bit 3`) in `$FF2546` and calls `$02E6F0` (`scroll_left`) or `$02E776` (`scroll_right`) using `$FF2514` (hooked at `$02B8DA` by `tighter_scroll_deadzone` for continuous 60% directional look-ahead panning) |
 | `$02C43A` | `enemy_wounded_cooldown` | `[verified]` | Non-boss wounded behavior *(stock bug: `$02C456` runs `lsr.b #1, $f(a1)` every tick, zeroing attack cooldown mask in 4 ticks)* |
 | `$02D022` | `enemy_attack2_crouch` | `[verified]` | Enemy attack type 2 (`$18` damage) crouch check; vanilla checks only `$FF251A` (forgetting `$FF253E` crouch-shoot; fixed in `onfoot_bugfixes`) |
 | `$02D084` | `player_take_damage_standing` | `[verified]` | Wrapper around `$02F972` used by enemy gunshots (`$02D0F8`, `$02D188`); skips damage when crouched (`$FF251A == 4`) or crouch-shooting (`$FF253E != 0 && $FF2542 != 0 && $FF2540 == 0`) |

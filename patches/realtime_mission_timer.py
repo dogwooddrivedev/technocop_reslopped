@@ -30,20 +30,24 @@ Patched behavior:
      (replacing `clr.w $ff177a.l`) to load seconds from byte +6 into $FF177A and prime $FF264C = 14.
      On-foot mission times are set to half their vanilla minute count in real time
      (e.g., 4 -> 2:00, 5 -> 2:30, 6 -> 3:00, 3 -> 1:30, 8 -> 4:00, 7 -> 3:30, 9 -> 4:30).
+  4. Freezes the on-foot countdown timer once the stage boss is encountered ($FF1798 != 0,
+     set by $02B606 when "SUSPECT LOCATED!" triggers), keeping the remaining time displayed
+     on the wrist HUD instead of ticking down pointlessly during the boss fight and exit.
 
-Cross-references: docs/MEMORY_MAP.md ($0256E0, $027BB8, $02A4A2, $02AA5A, $02F9E4, $FF1734, $FF1778, $FF177A, $FF17B6, $FF264C).
+Cross-references: docs/MEMORY_MAP.md ($0256E0, $027BB8, $02A4A2, $02AA5A, $02B582, $02F9E4, $FF1734, $FF1778, $FF177A, $FF1798, $FF17B6, $FF264C).
 """
 
 from tools.rom_lib import RomImage
 
 NAME = "Real-Time Mission Timers"
-DESCRIPTION = "Fixes on-foot (3x) and driving (5x) timers to exact 1:1 real time (60 VBlanks/sec) with rebalanced MM:SS durations for all 11 driving (1:15–1:45) and on-foot (1:30–4:30) stages."
+DESCRIPTION = "Fixes on-foot (3x) and driving (5x) timers to exact 1:1 real time (60 VBlanks/sec) with rebalanced MM:SS durations for all 11 driving (1:15–1:45) and on-foot (1:30–4:30) stages, and freezes the on-foot timer once the boss is encountered."
 
 # Tunable: sub-second ticks minus 1 at 15 FPS (14 => 15 ticks * 4 VBlanks = 60 VBlanks = 1.000s NTSC)
 ONFOOT_TICKS_PER_SECOND_MINUS_1 = 14   # Vanilla: 4 (20 frames = 3x speed)
 DRIVING_TICKS_PER_SECOND_MINUS_1 = 14  # Vanilla: 2 (12 frames = 5x speed)
 VANILLA_ONFOOT_SUBTICK = 4
 VANILLA_DRIVING_SUBTICK = 2
+FREEZE_TIMER_ON_BOSS_LOCATED = True    # Freeze on-foot timer once $FF1798 != 0 ("SUSPECT LOCATED!")
 
 # Runtime option word (set by options_menu.py on title screen; cleared to 0 by starfield exit $03460C):
 #   0 = Adjusted (1:1 real time, rebalanced MM:SS)
@@ -138,11 +142,21 @@ def apply(rom: RomImage) -> None:
     # 1. Hook on-foot timer tick ($02F9E4):
     #    - Off (2): skip countdown/expiry and jump straight to $02FA7A so the rest of the
     #      wrist-computer HUD update (including $02FBAC timer blanking) still runs normally.
+    #    - Boss located ($FF1798 != 0, if FREEZE_TIMER_ON_BOSS_LOCATED): freeze countdown and
+    #      jump to $02FA7A so the frozen remaining time stays displayed on the wrist HUD.
     #    - Original (1) / Adjusted (0): normal logic, with sub-tick reload at $02FA16 hooked.
+    boss_freeze_asm = (
+        """
+        tst.w   0x00FF1798.l
+        bne.b   .timer_off
+        """
+        if FREEZE_TIMER_ON_BOSS_LOCATED
+        else ""
+    )
     onfoot_timer_entry = rom.alloc_asm(f"""
         clr.w   0x00FF2606.l
         cmpi.w  #2, 0x{RAM_OPT_TIME_LIMIT:08X}.l
-        beq.b   .timer_off
+        beq.b   .timer_off{boss_freeze_asm}
         jmp     0x0002F9EA.l
     .timer_off:
         jmp     0x0002FA7A.l

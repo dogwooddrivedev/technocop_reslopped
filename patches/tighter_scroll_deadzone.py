@@ -1,123 +1,141 @@
 """
-patches/tighter_scroll_deadzone.py — Tighten the on-foot horizontal camera scroll deadzone,
-keep the camera centered on building exits, and add smooth camera catch-up.
+patches/tighter_scroll_deadzone.py — Continuous 60% directional look-ahead camera,
+building-exit camera shift, and smooth turn-around panning.
 
 Vanilla behavior:
-  - `$02EEF2..$02EF2C` (`onfoot_walk_update`):
-    - Screen width is 320 px ($0140, exact center = 160 px). Right-facing walk sprites are
-      32 px wide (center at `player_x + 16`) and left-facing walk sprites are 24 px wide
-      (center at `player_x + 12`), so true visual screen center is `player_x ≈ 146` ($92).
-    - Vanilla scroll thresholds are `$5A` (90 px) on the left and `$B4` (180 px) on the right
-      (locking at `77` left and `192` right).
-    - Vanilla caps scroll speed (`$FF2514`) at `8` px/tick (equal to walk speed), so if
-      anything places Technocop further past the deadzone than the lock point (building exit,
-      interior spawn `$6A`, damage knockback), the camera can never catch up while walking
-      in that direction (`new_x = x - 8 + 8 = x`).
-  - `$02AA9E..$02AAD8` (exiting a building back onto the street):
-    - Restores the saved outdoor camera (`$FF0024`, `$FF0028`, `$FF2558`) and screen X
-      (`$FF1764`), then executes `subi.w #$40, $ff1764.l` (`$02AAD0`) to step Technocop
-      64 px left of the door. Because the tightened deadzone enters buildings centered at
-      `player_x ≈ 158` (instead of vanilla `~192`), subtracting 64 px shoved Technocop to
-      `player_x ≈ 94` near the left edge of the screen.
+  - Screen width is 320 px ($0140). Right-facing walk/idle sprites are 32 px wide
+    (visual center at `player_x + 16`) and left-facing sprites are 24 px wide
+    (visual center at `player_x + 12`).
+  - `$02EEF2..$02EF2C` (`onfoot_walk_update`) only scrolls while actively walking,
+    using wide deadzone thresholds `$5A` (90 px) left and `$B4` (180 px) right
+    (locking at `77` left and `192` right — leaving only ~40% view ahead) and capping
+    scroll speed (`$FF2514`) at `8` px/tick (equal to walk speed).
+  - `$02B8C6` (`onfoot_scroll_update`) only calls `$02E6F0` (`scroll_left`) or
+    `$02E776` (`scroll_right`) when Left/Right is held in `$FF2546`, so turning around
+    while standing still or crouched never repositions the camera.
+  - `$02AAD0` (building exit) subtracts `#$40` from `$FF1764` (`player_x`) instead of
+    shifting the restored outdoor camera.
 
 Patched behavior:
-  1. Centered tight deadzone (`SCROLL_LEFT_EDGE = 145`, `SCROLL_RIGHT_EDGE = 147`):
-     - Locks walking left at `player_x ≈ 134` and walking right at `player_x ≈ 158` (~±14 px
-       ramp-in around visual screen center), with vanilla `$5A` fallback at the far-left map
-       edge (`$FF25AC == 0 && $FF002A == 0 && $FF0028 == 0`, matching `$02E6F0`).
-  2. Smooth camera catch-up (`SCROLL_CATCHUP_BOOST = 3`, `SCROLL_CATCHUP_DIST = 16`):
-     - When Technocop is >= 16 px past the deadzone edge (and not pinned at the far-left map
-       edge), `$FF2514` gently exceeds walk speed by +3 px/tick (`11` px/tick, safely below
-       `$02E6F0`/`$02E776`'s 15 px/tick single-tile limit) so the camera glides back to center
-       after any off-center spawn, knockback, or transition.
-     - Shared via `rom.scroll_delta_fn` so `shoot_while_walking` gets the exact same deadzone,
-       far-left guard, and smooth catch-up.
+  1. Always-60% directional look-ahead (`TARGET_X_RIGHT = 112`, `TARGET_X_LEFT = 180`):
+     - Facing right (`$FF254C != $04`): visual center at `112 + 16 = 128` px (40% behind,
+       **60% = 192 px ahead** to the right).
+     - Facing left (`$FF254C == $04`): visual center at `180 + 12 = 192` px (**60% = 192 px
+       ahead** to the left, 40% behind).
+     - While walking (in `$02EEF2` and shared `rom.scroll_delta_fn` for `shoot_while_walking`),
+       scroll speed ramps up to `WALK_SCROLL_MAX = 15` px/tick (the safe single-tile limit of
+       `$02E6F0`/`$02E776`) to glide smoothly to the 60% look-ahead point and lock there.
+  2. Immediate turn-around camera slide (`$02B8DA` hook, `PAN_MAX_SPEED = 12` px/tick):
+     - Whenever `$FF2514 == 0` (standing still, crouched, reloading, shooting in place, or
+       against a wall) and no action lock/elevator/roll/death is active, the camera smoothly
+       slides toward the current facing direction's 60% look-ahead target, updating both
+       `$FF1764` (`player_x`) and `$FF0054` (queued player sprite X) in lockstep with
+       `$02E6F0`/`$02E776` so Technocop stays pixel-locked to the ground with zero jitter.
+     - Respects the far-left outdoor map edge (`$FF25AC == 0 && $FF002A == 0 && $FF0028 == 0`,
+       preventing accidental `$02E6BE` stage exit) and indoor row bounds (`$0010..$08A0`).
   3. Building-exit camera shift (`$02AAD0`):
-     - Instead of `subi.w #$40, $ff1764.l`, shifts the restored outdoor camera left by up to
-       4 tiles (64 px = 2 metatile columns: `$FF0028 -= 4`, `$FF0024 -= $40`, `$FF2558 -= 4`,
-       clamped at the far-left map edge with any unshifted remainder subtracted from `$FF1764`).
-     - Technocop spawns in the exact same world spot (64 px left of the doorway) while staying
-       centered on screen with full view-ahead distance immediately on frame 1.
+     - Shifts the restored outdoor camera left by 4 tiles (64 px = 2 metatile columns)
+       instead of subtracting `$40` from `player_x`, keeping Technocop cleanly framed on exit.
 
-Cross-references: docs/MEMORY_MAP.md ($02AA9E, $02AAD0, $02E6F0, $02E776, $02EE8C, $FF0024, $FF0028, $FF002A, $FF1764, $FF2514, $FF2558).
+Cross-references: docs/MEMORY_MAP.md ($02AA9E, $02AAD0, $02B8C6, $02E6F0, $02E776, $02EE8C,
+$FF0024, $FF0028, $FF002A, $FF0054, $FF1764, $FF2514, $FF254C, $FF2558, $FF25AC).
 """
 
 from tools.rom_lib import RomImage
 
-NAME = "Tighter Scroll Deadzone"
-DESCRIPTION = "Tightens and re-centers the on-foot camera deadzone (145..147), shifts the camera on building exits, and adds smooth camera catch-up."
+NAME = "60% Look-Ahead Camera"
+DESCRIPTION = "Keeps 60% of the screen ahead of the player (112 px facing right, 180 px facing left) with immediate smooth camera slide on turn-around and building-exit shift."
 
-# Tunable thresholds (symmetric around true visual screen center player_x = 146 = 0x0092)
-# Vanilla: LEFT = 90 (0x005A), RIGHT = 180 (0x00B4)
-SCROLL_LEFT_EDGE = 145   # 0x0091 -> locks walking left  at ~134 px (body center ~146)
-SCROLL_RIGHT_EDGE = 147  # 0x0093 -> locks walking right at ~158 px (body center ~174)
+# 60% look-ahead targets on 320 px screen (192 px ahead / 128 px behind):
+#   Facing Right: 32 px sprite -> center = player_x + 16 = 128 -> TARGET_X_RIGHT = 112 ($0070)
+#   Facing Left:  24 px sprite -> center = player_x + 12 = 192 -> TARGET_X_LEFT  = 180 ($00B4)
+TARGET_X_RIGHT = 112  # 0x0070
+TARGET_X_LEFT = 180   # 0x00B4
 
-# Smooth camera catch-up when past the deadzone edge (e.g. knockback or interior spawn)
-# Keep (walk_speed + SCROLL_CATCHUP_BOOST) <= 15 so $02E6F0/$02E776 cross at most 1 tile/tick
-SCROLL_CATCHUP_DIST = 16   # d2 >= 16 px past deadzone triggers catch-up
-SCROLL_CATCHUP_BOOST = 3   # +3 px/tick above walk speed (8 -> 11 px/tick)
+# Max scroll speeds in pixels per 15 FPS tick (must stay <= 15 for $02E6F0/$02E776 single-tile math)
+WALK_SCROLL_MAX = 15  # max scroll while walking/turning (15 px/tick = 225 px/s)
+PAN_MAX_SPEED = 12    # standing/crouched turn-around slide speed (12 px/tick = 180 px/s, ~0.40s for 68 px)
 
 # Vanilla far-left fallback when camera cannot scroll left any further ($02E6F0)
 VANILLA_LEFT_EDGE = 0x005A
 
+# Indoor $FF0024 safe horizontal row bounds (each floor row in $FF405A is $A0 bytes = 2560 px)
+INDOOR_MIN_SCROLL_X = 0x0010
+INDOOR_MAX_SCROLL_X = 0x08A0
+
 
 def apply(rom: RomImage) -> None:
-    if not (VANILLA_LEFT_EDGE <= SCROLL_LEFT_EDGE <= SCROLL_RIGHT_EDGE <= 0x00B4):
+    if not (0x0040 <= TARGET_X_RIGHT <= TARGET_X_LEFT <= 0x00D0):
         raise ValueError(
-            f"Invalid scroll deadzone edges: left=0x{SCROLL_LEFT_EDGE:04X}, right=0x{SCROLL_RIGHT_EDGE:04X}"
+            f"Invalid look-ahead targets: right={TARGET_X_RIGHT}, left={TARGET_X_LEFT}"
         )
-    if not (0 <= SCROLL_CATCHUP_BOOST <= 6):
-        raise ValueError(f"SCROLL_CATCHUP_BOOST must be 0..6, got {SCROLL_CATCHUP_BOOST}")
+    if not (1 <= WALK_SCROLL_MAX <= 15) or not (1 <= PAN_MAX_SPEED <= 15):
+        raise ValueError(
+            f"Scroll/pan speeds must be 1..15, got walk={WALK_SCROLL_MAX}, pan={PAN_MAX_SPEED}"
+        )
 
-    # 1. Shared helper: given d1.w (+1 right, -1 left) and d2.w (base walk speed, e.g. 8),
+    # 1. Shared walk scroll helper: given d1.w (+1 right, -1 left) and d2.w (walk speed, e.g. 8),
     #    computes scroll step into $FF2514 (clobbers d2; preserves d0, d1, d3, a0, a1).
     calc_scroll_delta = rom.alloc_asm(f"""
         movem.w d3, -(a7)
-        move.w  d2, d3                  /* d3 = base walk speed */
-        move.w  0x00FF1764.l, d2
+        move.w  d2, d3                  /* d3 = base walk speed (e.g. 8) */
+        move.w  0x00FF1764.l, d2        /* d2 = current player_x */
         tst.w   d1
-        bgt.b   .right_edge
-        /* Walking Left: use tight threshold unless camera is pinned at far-left map edge */
+        bgt.b   .walk_right
+
+        /* Walking Left: use vanilla $5A fallback at far-left outdoor map edge */
         tst.w   0x00FF25AC.l
-        bne.b   .tight_left
+        bne.b   .walk_left_target
         tst.w   0x00FF002A.l
-        bne.b   .tight_left
+        bne.b   .walk_left_target
         tst.w   0x00FF0028.l
-        bne.b   .tight_left
-        /* Far-left map edge: vanilla $5A threshold, no catch-up boost */
+        bne.b   .walk_left_target
+        /* Far-left outdoor edge: vanilla $5A threshold so $02E6BE stage exit still triggers */
         subi.w  #0x{VANILLA_LEFT_EDGE:04X}, d2
         neg.w   d2
         tst.w   d2
         ble.b   .done
         cmpi.w  #10, d2
-        bge.b   .use_base
+        bge.b   .store_base
         lsr.w   #1, d2
         move.w  d2, 0x00FF2514.l
         bra.b   .done
-    .tight_left:
-        subi.w  #0x{SCROLL_LEFT_EDGE:04X}, d2
-        neg.w   d2
-        bra.b   .apply_scroll
-    .right_edge:
-        subi.w  #0x{SCROLL_RIGHT_EDGE:04X}, d2
-    .apply_scroll:
+
+    .walk_left_target:
+        /* Indoor left row-wrap guard */
+        tst.w   0x00FF25AC.l
+        beq.b   .calc_left
+        cmpi.w  #0x{INDOOR_MIN_SCROLL_X:04X}, 0x00FF0024.l
+        blt.b   .done
+    .calc_left:
+        /* excess = TARGET_X_LEFT - (player_x - walk_speed) */
+        sub.w   d3, d2                  /* d2 = post_x = player_x - walk_speed */
+        subi.w  #0x{TARGET_X_LEFT:04X}, d2
+        neg.w   d2                      /* d2 = TARGET_X_LEFT - post_x */
+        bra.b   .clamp_and_store
+
+    .walk_right:
+        /* Indoor right row-wrap guard */
+        tst.w   0x00FF25AC.l
+        beq.b   .calc_right
+        cmpi.w  #0x{INDOOR_MAX_SCROLL_X:04X}, 0x00FF0024.l
+        bge.b   .done
+    .calc_right:
+        /* excess = (player_x + walk_speed) - TARGET_X_RIGHT */
+        add.w   d3, d2                  /* d2 = post_x = player_x + walk_speed */
+        subi.w  #0x{TARGET_X_RIGHT:04X}, d2
+
+    .clamp_and_store:
         tst.w   d2
         ble.b   .done
-        cmpi.w  #10, d2
-        blt.b   .ramp_in
-        cmpi.w  #{SCROLL_CATCHUP_DIST}, d2
-        blt.b   .use_base
-        /* Smooth catch-up: exceed walk speed slightly (clamped <= 15) */
-        addq.w  #{SCROLL_CATCHUP_BOOST}, d3
-        cmpi.w  #15, d3
-        ble.b   .use_base
-        moveq   #15, d3
-    .use_base:
-        move.w  d3, 0x00FF2514.l
-        bra.b   .done
-    .ramp_in:
-        lsr.w   #1, d2
+        cmpi.w  #{WALK_SCROLL_MAX}, d2
+        ble.b   .store_d2
+        moveq   #{WALK_SCROLL_MAX}, d2
+    .store_d2:
         move.w  d2, 0x00FF2514.l
+        bra.b   .done
+    .store_base:
+        move.w  d3, 0x00FF2514.l
     .done:
         movem.w (a7)+, d3
         rts
@@ -155,9 +173,82 @@ def apply(rom: RomImage) -> None:
     )
     rom.nop_range(0x02EEFC, 0x02EF2C, expected=expected_walk_scroll[10:])
 
-    # 2. Building-exit camera shift ($02AAD0):
+    # 2. Immediate standing/crouched look-ahead pan hook at $02B8DA (`onfoot_scroll_update`):
+    #    Already past $02B8C6 ($FF0022 == 0) and $02B8D0 ($FF0038 == 0).
+    #    - If $FF2514 != 0, walking already requested a scroll -> run vanilla $02B8DA dispatch.
+    #    - If $FF2514 == 0, smoothly slide camera toward TARGET_X_LEFT / TARGET_X_RIGHT based on
+    #      $FF254C (`player_facing`), updating $FF1764 & $FF0054 in lockstep with $02E6F0/$02E776.
+    lookahead_scroll_hook = rom.alloc_asm(f"""
+        tst.w   0x00FF2514.l
+        beq.b   .idle_pan
+        move.w  0x00FF2546.l, d0
+        jmp     0x0002B8E0.l
+
+    .idle_pan:
+        /* Skip auto-pan during elevator, dive-roll, or death */
+        tst.w   0x00FF256C.l
+        bne.w   .pan_ret
+        tst.w   0x00FF251E.l
+        bne.w   .pan_ret
+        tst.w   0x00FF2552.l
+        bne.w   .pan_ret
+
+        /* Select 60% look-ahead target from $FF254C (bit 2 = $04 Left; else Right) */
+        move.w  #0x{TARGET_X_RIGHT:04X}, d0
+        btst    #2, 0x00FF254D.l
+        beq.b   .have_target
+        move.w  #0x{TARGET_X_LEFT:04X}, d0
+    .have_target:
+        sub.w   0x00FF1764.l, d0        /* d0 = target_x - player_x */
+        beq.w   .pan_ret
+        blt.b   .pan_right
+
+        /* d0 > 0: scroll LEFT so player_x moves right toward target */
+        tst.w   0x00FF25AC.l
+        bne.b   .pan_left_indoor
+        tst.w   0x00FF002A.l
+        bne.b   .pan_left_do
+        tst.w   0x00FF0028.l
+        beq.b   .pan_ret                /* far-left outdoor map edge: cannot pan left */
+        bra.b   .pan_left_do
+    .pan_left_indoor:
+        cmpi.w  #0x{INDOOR_MIN_SCROLL_X:04X}, 0x00FF0024.l
+        blt.b   .pan_ret
+    .pan_left_do:
+        cmpi.w  #{PAN_MAX_SPEED}, d0
+        ble.b   .pan_left_step
+        moveq   #{PAN_MAX_SPEED}, d0
+    .pan_left_step:
+        move.w  d0, 0x00FF2514.l
+        add.w   d0, 0x00FF1764.l
+        add.w   d0, 0x00FF0054.l
+        jmp     0x0002E6F0.l
+
+    .pan_right:
+        /* d0 < 0: scroll RIGHT so player_x moves left toward target */
+        tst.w   0x00FF25AC.l
+        beq.b   .pan_right_do
+        cmpi.w  #0x{INDOOR_MAX_SCROLL_X:04X}, 0x00FF0024.l
+        bge.b   .pan_ret
+    .pan_right_do:
+        neg.w   d0
+        cmpi.w  #{PAN_MAX_SPEED}, d0
+        ble.b   .pan_right_step
+        moveq   #{PAN_MAX_SPEED}, d0
+    .pan_right_step:
+        move.w  d0, 0x00FF2514.l
+        sub.w   d0, 0x00FF1764.l
+        sub.w   d0, 0x00FF0054.l
+        jmp     0x0002E776.l
+
+    .pan_ret:
+        rts
+    """)
+    rom.patch_jmp(0x02B8DA, lookahead_scroll_hook, expected=bytes.fromhex("303900FF2546"))
+
+    # 3. Building-exit camera shift ($02AAD0):
     #    Shift restored outdoor camera left by 4 tiles (64 px = 2 metatiles) instead of
-    #    subtracting $40 from player_x, keeping Technocop centered on screen on exit.
+    #    subtracting $40 from player_x, keeping Technocop cleanly framed on exit.
     exit_camera_shift = rom.alloc_asm("""
         move.w  d0, -(a7)
         moveq   #2, d0                  /* 2 metatile steps = 4 tiles = 64 px ($40) */

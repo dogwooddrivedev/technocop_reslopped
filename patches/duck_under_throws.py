@@ -22,14 +22,26 @@ Patched behavior:
   2. NOPs the `$FF2542 == 0` guard in both $02E17C-$02E185 (thrown objects) and
      $02D09A-$02D0A3 (enemy gunshots) so crouched ready-stance (`$FF253E != 0`)
      consistently counts as crouched.
+  3. Raises the spawn Y of flat thrown objects (types 0/1 at $02D2BA and type 2 at
+     $02D456) by `THROWN_PROJ_Y_SHIFT` (`-10` px, changing `addi.w #$000F, d2` to
+     `addi.w #$0005, d2`) so projectiles sail cleanly over crouched Technocop's head
+     (top of hair at `player_y + 8`) while still lining up with standing Technocop's
+     head (`player_y + 0..11`). Lobbed grenades ($02D48C) and landmines ($030016)
+     are untouched.
 
-Cross-references: docs/MEMORY_MAP.md ($02D084, $02DEBA, $02E070, $FF251A, $FF253E, $FF261A).
+Cross-references: docs/MEMORY_MAP.md ($02D084, $02D2A6, $02D442, $02DEBA, $02E070, $FF251A, $FF253E, $FF261A).
 """
 
 from tools.rom_lib import RomImage
 
 NAME = "Duck Under Thrown Objects"
-DESCRIPTION = "Removes random downward drift on thrown objects and fixes crouched ready-stance hurtbox so ducking reliably dodges throws."
+DESCRIPTION = "Removes random downward drift on thrown objects, raises their flight height to clear a ducking player's head visually, and fixes crouched ready-stance hurtbox."
+
+# Vertical spawn-offset adjustment (px, negative = higher) for flat thrown objects
+# (types 0/1 at $02D2BC and type 2 at $02D458). Vanilla applies -6 then +15 (+9 net -> Y=81),
+# intersecting crouched Technocop's forehead (Y=76..86). -10 px (+5 -> -1 net -> Y=71) clears
+# crouched hair cleanly while hitting standing Technocop squarely in the head (Y=68..79).
+THROWN_PROJ_Y_SHIFT = -10
 
 
 def apply(rom: RomImage) -> None:
@@ -63,3 +75,9 @@ def apply(rom: RomImage) -> None:
             "6700000C"      # beq.w  $2d0ae
         ),
     )
+
+    # 3. Raise spawn Y of flat thrown objects (types 0/1 at $02D2BA, type 2 at $02D456)
+    if THROWN_PROJ_Y_SHIFT != 0:
+        new_add_y = (0x000F + THROWN_PROJ_Y_SHIFT) & 0xFFFF
+        rom.write_u16(0x02D2BC, new_add_y, expected=0x000F)
+        rom.write_u16(0x02D458, new_add_y, expected=0x000F)

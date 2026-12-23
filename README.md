@@ -25,10 +25,11 @@ I used Gemini *heavily* in creating this patch. The fun for me was identifying w
 - [**Magnum Ammo Meter**](patches/magnum_ammo_meter.py) - Repurposes the unused stamina meter to show remaining Magnum ammo.
 - [**Driving Arrival & Pull-Over Polish**](patches/driving_arrival_polish.py) - Calibrates driving distance to count down to `00.0` instead of `00.4`. Reduces arrival sequence lead-in time, speeds up auto-braking pull-over, and removes weird behavior when crashing during this sequence.
 - [**Driving Start Auto-Accel**](patches/driving_start_polish.py) - Auto-accelerates to `30 MPH` at the start of every driving stage.
-- [**Driving Control Hint**](patches/driving_start_polish.py) - Displays basic controls at start of each driving stage. I'm not going to make you look up the instructions for this.
-- [**On-Foot Control Hint**](patches/onfoot_start_hint.py) - Displays basic controls at start of each on-foot stage.
+- [**Driving Control Hint**](patches/driving_start_polish.py) - Displays basic controls at the start of Stage 1 driving. I'm not going to make you look up the instructions for this.
+- [**Hydraulic Wheel Rams Side-Shove**](patches/hydraulic_wheel_rams.py) - Gives the Stage 5+ Hydraulic Wheel Rams a strong outward side-shove against traffic (launching cars across lanes and off the road) and cuts player lateral bounceback on side rams.
+- [**On-Foot Control Hints**](patches/onfoot_start_hint.py) - Displays basic controls at the start of Stage 1 on-foot, and `"HOLD L/R TO EXIT ELEVATOR"` the first time you enter a 3+ floor elevator.
 - [**Dedicated Weapon Buttons & Net Improvements**](patches/dedicated_weapon_buttons.py) - Maps **B** directly to Magnum and **C** directly to Net/Snare Gun on-foot. Allows firing the Net Gun while crouched. Removes the 2-second post-net reload lockout. Replaces the Net Gun's original muzzle flash + gunshot SFX with its own sound.
-- [**Duck Under Thrown Objects**](patches/duck_under_throws.py) - Ducking now actually dodges thrown objects and gun shots.
+- [**Duck Under Thrown Objects**](patches/duck_under_throws.py) - Ducking now actually dodges thrown objects and gun shots, and thrown projectiles are raised so they visually sail cleanly over Technocop's head when crouched.
 - [**Damage Feedback & Knockback**](patches/damage_feedback.py) - Adds slight knocback and invulnerability on non-lethal on-foot hits.
 - [**Boss Behavior**](patches/stage1_boss_behavior.py) - Some bosses just stood there and let you kill them (boss 1, for instance). Now they at least show some emotion and self-preservation.
 

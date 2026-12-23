@@ -13,17 +13,17 @@ Fixes two clarity issues at the start of every driving stage:
      - Immediately yields if the player presses Down (bit 1) to brake, and seamlessly
        hands off if the player holds Up to accelerate past 30 MPH.
   2. 3-second control hint overlay ("UP/DOWN TO ACCELERATE/BRAKE" /
-     "B TO FIRE CANNON"):
+     "B TO FIRE CANNON") on Stage 1 only (`HINT_STAGE_ONLY = 1`):
      - Reuses the game's native 48-tile hardware sprite overlay buffer & VRAM slot
        (`$FF68F2` -> DMA `$300` words to VRAM `$F120` / tiles `$E789..$E7B8`, timer
        `$FF0032`) arranged as **2 variable-width centered rows** (28 + 16 = 44 tiles,
        7 + 4 = 11 sprites — leaving room for a 3rd line later if needed).
      - Note: in the `$07F806` sprite font, byte `0x71` (`'q'`) is the `'/'` glyph.
-     - Hooks `$028DA4` (final tick of `"STAGE #"`, `$FF1782 == 1`): whenever no car
-       upgrade award banner is being displayed (`$FF17A2 < 2` or `$FF17A4 >= 4`),
-       renders the 2-line hint, sets bit 1 of `$FF004B` (custom hint layout flag),
-       and sets `$FF0032 = 45` (45 ticks @ 15 FPS = 3.00 seconds), transitioning
-       seamlessly right after `"STAGE #"` disappears with zero overlap.
+     - Hooks `$028DA4` (final tick of `"STAGE #"`, `$FF1782 == 1`): preserves vanilla's
+       car upgrade award banners (`$028DC2`) on later stages, and on Stage 1
+       (`$FF1734 == 1`) renders the 2-line hint, sets bit 1 of `$FF004B` (custom hint
+       layout flag), and sets `$FF0032 = 45` (45 ticks @ 15 FPS = 3.00 seconds),
+       transitioning seamlessly right after `"STAGE #"` disappears with zero overlap.
      - Hooks `$028C86` (`driving_overlay_draw`) to emit the 7+4 centered sprite rows
        when bit 1 of `$FF004B` is set, while preserving vanilla's 2×6 layout for
        upgrade banners.
@@ -37,7 +37,7 @@ from tools.rom_lib import RomImage
 NAME = "Driving Start Auto-Accel & Control Hint"
 DESCRIPTION = (
     "Smoothly auto-accelerates the car to 30 MPH at the start of each driving stage "
-    "and overlays 'UP/DOWN TO ACCELERATE/BRAKE' / 'B TO FIRE CANNON' for 3 seconds."
+    "and overlays 'UP/DOWN TO ACCELERATE/BRAKE' / 'B TO FIRE CANNON' for 3 seconds on Stage 1."
 )
 
 # Tunable constants
@@ -48,6 +48,7 @@ TARGET_RPM_1ST = 0x0EEC   # 0x0EEC * 18 = 0x00010C98 -> 0x00010C98 / 0x08F2 = 30
 RPM_SNAP_THRESH = 0x0DC0  # Within 1 tick (~$012C RPM) of TARGET_RPM_1ST
 
 HINT_DURATION_TICKS = 45  # 45 ticks @ 15 FPS (4 VBlanks/tick) = 3.00 seconds NTSC
+HINT_STAGE_ONLY = 1       # Only show driving control hint on Stage 1 (None = every stage)
 START_FLAGS_RAM = 0x00FF004B  # Verified unused low-RAM byte (bit 0=auto-accel, bit 1=custom hint)
 
 # 28 + 16 = 44 tiles (<= 48-tile $F120 VRAM slot); 'q' (0x71) is '/' in $07F806 font
@@ -100,6 +101,14 @@ def apply(rom: RomImage) -> None:
     )
 
     # 3. Display 3-second 2-line control hint overlay right as "STAGE #" finishes ($028DA4)
+    stage_guard_asm = (
+        f"""
+        cmpi.w  #{HINT_STAGE_ONLY}, 0x00FF1734.l
+        bne.s   .exit
+        """
+        if HINT_STAGE_ONLY is not None
+        else ""
+    )
     cave_hint_overlay = rom.alloc_asm(f"""
         cmpi.w  #2, 0x00FF17A2.l
         blt.s   .show_hint
@@ -109,7 +118,7 @@ def apply(rom: RomImage) -> None:
         clr.w   0x00FF17A2.l
         jmp     0x00028DC2.l
 
-    .show_hint:
+    .show_hint:{stage_guard_asm}
         tst.w   0x00FF0032.l
         bne.s   .exit
         lea.l   .hint_str(pc), a6

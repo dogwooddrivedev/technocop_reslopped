@@ -23,6 +23,7 @@ PATCHES: list[tuple[str, bool]] = [
     ("magnum_ammo_meter", True),   # Repurpose unused stamina meter as Magnum ammo/reload gauge
     ("driving_arrival_polish", True),
     ("driving_start_polish", True),
+    ("hydraulic_wheel_rams", True),
     ("dedicated_weapon_buttons", True),
     ("onfoot_start_hint", True),
     ("duck_under_throws", True),

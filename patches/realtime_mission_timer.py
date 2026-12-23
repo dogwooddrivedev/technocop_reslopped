@@ -29,7 +29,8 @@ Patched behavior:
   3. Stores per-mission on-foot (minutes, seconds) in $02A4A2 bytes (+5, +6) and hooks $02AA6E
      (replacing `clr.w $ff177a.l`) to load seconds from byte +6 into $FF177A and prime $FF264C = 14.
      On-foot mission times are set to half their vanilla minute count in real time
-     (e.g., 4 -> 2:00, 5 -> 2:30, 6 -> 3:00, 3 -> 1:30, 8 -> 4:00, 7 -> 3:30, 9 -> 4:30).
+     (e.g., 4 -> 2:00, 5 -> 2:30, 6 -> 3:00, 3 -> 1:30, 8 -> 4:00, 7 -> 3:30, 9 -> 4:30),
+     with +0:30 added to Mission 5 (Mike Metak: 2:30 -> 3:00) based on playtest feedback.
   4. Freezes the on-foot countdown timer once the stage boss is encountered ($FF1798 != 0,
      set by $02B606 when "SUSPECT LOCATED!" triggers), keeping the remaining time displayed
      on the wrist HUD instead of ticking down pointlessly during the boss fight and exit.
@@ -109,7 +110,7 @@ ONFOOT_MISSION_TIMES: dict[int, tuple[int, int]] = {
     2:  (2, 30),  # Dave Rock       (vanilla 5 -> 2:30)
     3:  (2, 30),  # Rob Krull       (vanilla 5 -> 2:30)
     4:  (3,  0),  # Bill Drune      (vanilla 6 -> 3:00)
-    5:  (2, 30),  # Mike Metak      (vanilla 5 -> 2:30)
+    5:  (3,  0),  # Mike Metak      (vanilla 5 -> 2:30, +0:30 playtest -> 3:00)
     6:  (1, 30),  # Kevin Zak       (vanilla 3 -> 1:30)
     7:  (4,  0),  # Bob Devio       (vanilla 8 -> 4:00)
     8:  (2, 30),  # Don John        (vanilla 5 -> 2:30)

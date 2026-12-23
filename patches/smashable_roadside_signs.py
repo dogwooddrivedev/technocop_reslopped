@@ -1,0 +1,539 @@
+"""
+patches/smashable_roadside_signs.py — Smash through roadside signs while keeping tree crashes.
+
+Vanilla behavior:
+  - Driving roadside objects live in $FF17CA..$FF1819 (10 × 8-byte slots, count $FF16F6),
+    spawned by $026BAE from table $029576:
+      * type 0  ($0000): tall green tree   (sprites $0007..$000F)
+      * type 3  ($0003): roadside sign     (sprites $0000..$0005, 16×29 orange arrow sign)
+      * type 13 ($000D): bushy green tree  (sprites $0011..$0019)
+      * type 14 ($000E): swept green tree  (sprites $001B..$0023)
+  - $026D1E / $026DC6 checks roadside collisions and jumps to $026F20 for ALL types,
+    triggering spinout ($FF1666), damage ($FF1704 -= 10), and crash SFX #$04.
+
+Patched behavior:
+  1. Relocates the driving sprite pointer table ($007D24, 253 entries $00..$FC) into
+     expanded ROM (updating $033174) and appends 32 custom 4bpp Palette 2 metasprites
+     ($00FD..$011C): 4 camera-approaching scale levels (1.0x, 1.4x, 1.9x, 2.5x) ×
+     8 rotation angles (0..315 deg in 45-deg steps) generated from the native 16×29
+     roadside sign pixel art.
+  2. Hooks $026F20: tree types (0, 13, 14) still execute the stock spinout/damage crash,
+     while roadside signs (type 3) are immediately knocked off the road ($FF80 Z),
+     launched into a 4-slot flying-sign array ($FF2700..$FF273F) spinning upward and
+     growing toward the camera, and accompanied by a custom 60 Hz SN76489 PSG metallic
+     "CLANG-WHIRRR!" impact SFX (via tools/psg_sfx.py).
+  3. Hooks $033270 (right after $027EC8 road/car rendering, before $028CE0 HUD/banners)
+     so flying signs render in front of the VMAX and road (due to $0009BC SAT reversal)
+     while staying cleanly behind the dashboard/banners.
+  4. Hooks $028D58 (driving_mission_init) to clear $FF2700..$FF273F on each driving stage.
+"""
+
+from __future__ import annotations
+
+import math
+import struct
+from tools.psg_sfx import (
+    RAM_PSG_SFX_PTR,
+    encode_psg_script,
+    ensure_psg_player,
+    psg_noise,
+    psg_tone,
+    psg_vol,
+)
+from tools.rom_lib import RomImage
+
+NAME = "Smashable Roadside Signs"
+DESCRIPTION = (
+    "Driving into roadside signs launches them spinning up toward the camera "
+    "with a metallic PSG smash SFX instead of crashing the VMAX (trees still crash)."
+)
+
+# ---------------------------------------------------------------------------
+# Tunable constants
+# ---------------------------------------------------------------------------
+SIGN_TYPE_ID = 0x0003          # Type 3 in $029576 / $02957E = roadside arrow sign
+FLYING_SIGN_RAM = 0x00FF2700   # 4 slots × 16 bytes ($FF2700..$FF273F), unused in driving
+MAX_FLYING_SIGNS = 4
+SLOT_SIZE = 16
+
+LAUNCH_VY = -14                # Brisk upward velocity toward & over the camera (px / 15-FPS tick)
+GRAVITY_Y = 0                  # Keeps sign soaring cleanly past the top of the windshield
+LAUNCH_VX_BASE = 6             # Brisk outward horizontal drift away from car center
+MAX_LIFE_TICKS = 10            # ~0.67s flight past the camera
+SCALE_STEP_TICKS = 2           # Scale ramps: tick 1=1.0x, 2-3=1.4x, 4-5=1.9x, 6+=2.5x
+
+# Custom PSG metallic "CLANG-WHIRRR!" volume offset (0 = max, +7 = -14 dB)
+SIGN_SFX_ATTEN_OFFSET = 5
+
+# Custom sprite IDs appended after vanilla driving table ($00..$FC)
+VANILLA_DRIVING_SPRITES = 0x00FD
+SIGN_SPRITE_BASE = VANILLA_DRIVING_SPRITES  # $00FD..$011C (32 entries: 4 scales × 8 angles)
+SIGN_SCALES = (1.0, 1.4, 1.9, 2.5)
+SIGN_ANGLES = 8                # 0, 45, 90, 135, 180, 225, 270, 315 degrees
+
+# Exact native 16×27 Palette 2 pixel matrix of driving sid $0000 (roadside arrow sign)
+# with the 2-row ground dirt base trimmed so the uprooted post spins cleanly in mid-air.
+# Palette 2 indices: 9=orange ($026C), A=dark orange ($0048), B=black ($0000),
+#                    C=dark red ($0004), D=red ($000A).
+NATIVE_SIGN_ART = [
+    "......A99A......",
+    ".....A9BB9A.....",
+    "....A9B99B9A....",
+    "...A9B9999B9A...",
+    "..A9B999999B9A..",
+    ".A9B99999B99B9A.",
+    "A9B999999BB99B9A",
+    "9B99BBBBBBBB99B9",
+    "9B99BBBBBBBB99B9",
+    "A9B999999BB99B9A",
+    ".A9B99999B99B9A.",
+    "..A9B999999B9A..",
+    "...A9B9999B9A...",
+    "....A9B99B9A....",
+    ".....A9BB9A.....",
+    "......A99A......",
+    ".......DC.......",
+    ".......DC.......",
+    ".......DC.......",
+    ".......DC.......",
+    ".......DD.......",
+    ".......CD.......",
+    ".......CD.......",
+    ".......CD.......",
+    ".......CD.......",
+    ".......CD.......",
+    ".......CD.......",
+]
+
+
+def _parse_sign_grid() -> list[list[int]]:
+    grid: list[list[int]] = []
+    for row in NATIVE_SIGN_ART:
+        grid.append([0 if ch == "." else int(ch, 16) for ch in row])
+    return grid
+
+
+def _rotate_scale_grid(src: list[list[int]], scale: float, angle_deg: float) -> list[list[int]]:
+    """Inverse-map rotated & scaled pixel grid with crisp nearest-neighbor sampling."""
+    sh = len(src)
+    sw = len(src[0])
+    scx = (sw - 1) * 0.5
+    scy = (sh - 1) * 0.5
+
+    rad = math.radians(angle_deg)
+    ca = math.cos(rad)
+    sa = math.sin(rad)
+
+    # Compute tight bounding box of transformed corners
+    corners = [(-scx, -scy), (scx, -scy), (-scx, scy), (scx, scy)]
+    xs = [scale * (x * ca - y * sa) for x, y in corners]
+    ys = [scale * (x * sa + y * ca) for x, y in corners]
+    dw = max(8, int(math.ceil(max(xs) - min(xs))) + 2)
+    dh = max(8, int(math.ceil(max(ys) - min(ys))) + 2)
+    # Clamp to 64×64 max (4 pieces of 4×4 tiles)
+    dw = min(dw, 64)
+    dh = min(dh, 64)
+
+    dcx = (dw - 1) * 0.5
+    dcy = (dh - 1) * 0.5
+    out = [[0] * dw for _ in range(dh)]
+
+    inv_s = 1.0 / scale
+    for y in range(dh):
+        dy = (y - dcy) * inv_s
+        for x in range(dw):
+            dx = (x - dcx) * inv_s
+            sx = int(round(dx * ca + dy * sa + scx))
+            sy = int(round(-dx * sa + dy * ca + scy))
+            if 0 <= sx < sw and 0 <= sy < sh:
+                out[y][x] = src[sy][sx]
+    return out
+
+
+def _encode_metasprite(grid: list[list[int]]) -> bytes:
+    """Encode a 4bpp pixel grid into Technocop's $00083C metasprite descriptor format.
+
+    Pieces are partitioned into up to 4×4-tile (32×32 px) Genesis hardware sprites,
+    omitting completely transparent blocks. Header stores (width, height) so the
+    caller can center the sprite cleanly around its midpoint.
+    """
+    h = len(grid)
+    w = len(grid[0])
+    # Pad to multiples of 8
+    tw_total = (w + 7) // 8
+    th_total = (h + 7) // 8
+    pw_px = tw_total * 8
+    ph_px = th_total * 8
+    ox = (pw_px - w) // 2
+    oy = (ph_px - h) // 2
+
+    padded = [[0] * pw_px for _ in range(ph_px)]
+    for y in range(h):
+        for x in range(w):
+            padded[oy + y][ox + x] = grid[y][x]
+
+    # Partition into chunks of at most 4 tiles wide × 4 tiles tall
+    piece_defs: list[tuple[int, int, int, int, bytes]] = []
+    for by in range(0, th_total, 4):
+        pth = min(4, th_total - by)
+        for bx in range(0, tw_total, 4):
+            ptw = min(4, tw_total - bx)
+            # Build column-major 4bpp tiles for this piece
+            tile_bytes = bytearray()
+            non_empty = False
+            for tx in range(ptw):
+                for ty in range(pth):
+                    px0 = (bx + tx) * 8
+                    py0 = (by + ty) * 8
+                    for row in range(8):
+                        r = padded[py0 + row]
+                        for col in range(0, 8, 2):
+                            c0 = r[px0 + col]
+                            c1 = r[px0 + col + 1]
+                            b = (c0 << 4) | c1
+                            if b:
+                                non_empty = True
+                            tile_bytes.append(b)
+            if non_empty:
+                piece_defs.append((bx * 8, by * 8, ptw, pth, bytes(tile_bytes)))
+
+    # Fallback: at least 1 piece
+    if not piece_defs:
+        piece_defs.append((0, 0, 1, 1, bytes(32)))
+
+    out = bytearray()
+    out += struct.pack(">HH", pw_px, ph_px)
+    for idx, (dx, dy, ptw, pth, _) in enumerate(piece_defs):
+        size_nibble = ((ptw - 1) << 2) | (pth - 1)
+        if idx == len(piece_defs) - 1:
+            size_nibble |= 0x80
+        # Byte 0: size (+0x80 if last), Byte 1: hflip dx, Byte 2: normal dx, Byte 3: dy
+        out += struct.pack(">BBbB", size_nibble, dx & 0xFF, dx, dy & 0xFF)
+    for _, _, _, _, tile_bytes in piece_defs:
+        out += tile_bytes
+    return bytes(out)
+
+
+def _build_sign_smash_sfx() -> bytes:
+    """Synthesize a crisp metallic 'CLANG-WHIRRR!' SFX on SN76489 PSG (60 Hz).
+
+    - Ch0 + Ch1: slightly detuned metallic ring (clang) that sweeps upward briefly
+    - Ch3 (white noise): sharp initial impact crunch fading out
+    """
+    a = SIGN_SFX_ATTEN_OFFSET
+    frames: list[list[int]] = []
+
+    def cl(v: int) -> int:
+        return min(15, v + a)
+
+    # Frame 0: sharp metallic impact crunch + bright bell clang
+    frames.append(
+        psg_tone(0, 105) + psg_vol(0, 0, a)
+        + psg_tone(1, 148) + psg_vol(1, 1, a)
+        + psg_noise(white=True, rate=0) + psg_vol(3, 1, a)
+    )
+    # Frame 1: metallic ring + high overtone
+    frames.append(
+        psg_tone(0, 92) + psg_vol(0, 1, a)
+        + psg_tone(1, 137) + psg_vol(1, 2, a)
+        + psg_vol(3, 4, a)
+    )
+    # Frame 2-3: hollow post clang fading + noise decay
+    frames.append(
+        psg_tone(0, 118) + psg_vol(0, 3, a)
+        + psg_tone(1, 165) + psg_vol(1, 4, a)
+        + psg_vol(3, 8, a)
+    )
+    frames.append(
+        psg_tone(0, 130) + psg_vol(0, 5, a)
+        + psg_tone(1, 180) + psg_vol(1, 6, a)
+        + psg_vol(3, 15)
+    )
+    # Frame 4-9: quick spinning 'whir-whir' flutter on Ch0 while Ch1 fades out
+    spin_periods = [190, 155, 210, 165, 230, 180]
+    spin_vols = [6, 5, 7, 6, 9, 11]
+    for i, (per, vol) in enumerate(zip(spin_periods, spin_vols)):
+        f = psg_tone(0, per) + psg_vol(0, vol, a)
+        if i == 0:
+            f += psg_vol(1, 15)
+        frames.append(f)
+
+    return encode_psg_script(frames)
+
+
+def _alloc_bytes(rom: RomImage, data: bytes, align: int = 2) -> int:
+    addr = rom.alloc(len(data), align=align)
+    rom.write_bytes(addr, data)
+    return addr
+
+
+def apply(rom: RomImage) -> None:
+    # 1. Ensure shared 60 Hz SN76489 PSG SFX player is installed
+    ensure_psg_player(rom)
+    psg_ptr_addr = RAM_PSG_SFX_PTR
+    sfx_addr = _alloc_bytes(rom, _build_sign_smash_sfx(), align=2)
+
+    # 2. Generate 32 rotated & scaled sign metasprites (4 scales × 8 angles)
+    base_grid = _parse_sign_grid()
+    sprite_ptrs: list[int] = []
+    for scale in SIGN_SCALES:
+        for angle_idx in range(SIGN_ANGLES):
+            angle_deg = angle_idx * (360.0 / SIGN_ANGLES)
+            grid = _rotate_scale_grid(base_grid, scale, angle_deg)
+            ms_bytes = _encode_metasprite(grid)
+            ms_addr = _alloc_bytes(rom, ms_bytes, align=2)
+            # High byte 0x40 = Palette 2 (same palette as native roadside signs)
+            sprite_ptrs.append(0x40000000 | (ms_addr & 0x00FFFFFF))
+
+    # 3. Relocate driving sprite pointer table ($007D24, 253 entries) and append our 32 entries
+    vanilla_tbl = rom.read_bytes(0x007D24, VANILLA_DRIVING_SPRITES * 4)
+    new_tbl_bytes = bytearray(vanilla_tbl)
+    for ptr in sprite_ptrs:
+        new_tbl_bytes += struct.pack(">I", ptr)
+    new_tbl_addr = _alloc_bytes(rom, bytes(new_tbl_bytes), align=4)
+
+    # Update $033172: move.l #$00007D24, $ff0084.l -> move.l #new_tbl_addr, $ff0084.l
+    rom.write_u32(0x033174, new_tbl_addr, expected=0x00007D24)
+
+    # 4. Hook driving_mission_init ($028D58: clr.w $ff1798.l) to clear flying-sign slots
+    clear_signs_cave = rom.alloc_asm(f"""
+        clr.w   0x00FF1798.l
+        lea     0x{FLYING_SIGN_RAM:08X}.l, a1
+        moveq   #{MAX_FLYING_SIGNS * SLOT_SIZE // 4 - 1}, d1
+    .clr_loop:
+        clr.l   (a1)+
+        dbra    d1, .clr_loop
+        rts
+    """)
+    rom.patch_jsr(0x028D58, clear_signs_cave, expected=bytes.fromhex("427900FF1798"))
+
+    # 5. Hook roadside collision hit handler at $026F20
+    # Vanilla at $026F20:
+    #   0x026F20: 4A79 00FF172A   tst.w $ff172a.l
+    #   0x026F26: 6600 2474       bne.w $2939c
+    # Register state at $026F20:
+    #   a0 = collided roadside object struct (+$00 z_rel, +$02 x_off, +$04 type_id)
+    #   $FF16F8 = road_x + $87
+    #   $FF1634 = car_x (word at $FF1634 = integer part)
+    sign_hit_cave = rom.alloc_asm(f"""
+        /* Check if collided roadside object is a sign (type == {SIGN_TYPE_ID}) */
+        cmpi.w  #{SIGN_TYPE_ID}, 4(a0)
+        beq.s   .hit_sign
+
+        /* Not a sign (tree): run original $026F20..$026F29 crash path */
+        tst.w   0x00FF172A.l
+        bne.s   .ret_early
+        jmp     0x00026F2A.l
+    .ret_early:
+        rts
+
+    .hit_sign:
+        /* Don't launch during recentering ($FF172A) */
+        tst.w   0x00FF172A.l
+        bne.s   .ret_early
+
+        movem.l d0-d7/a0-a3, -(sp)
+
+        /* Compute relative X of sign vs player car: d4 = x_off + $FF16F8 - car_x */
+        move.w  2(a0), d4
+        add.w   0x00FF16F8.l, d4
+        sub.w   0x00FF1634.l, d4        /* <0 = left of car, >=0 = right of car */
+
+        /* Project sign's current screen position via $028900 before despawning it */
+        move.w  (a0), d0
+        add.w   0x00FF1638.l, d0        /* world Z */
+        move.w  2(a0), d6
+        add.w   0x00FF16F8.l, d6        /* world X */
+        moveq   #6, d7
+        movem.l d4/a0, -(sp)
+        jsr     0x00028900.l            /* returns d1=screen_x, d2=screen_y, d0=scale (<0 if clipped) */
+        movem.l (sp)+, d4/a0
+        tst.w   d0
+        bge.s   .proj_ok
+        /* Fallback screen pos near bumper if already past near plane */
+        move.w  d4, d1
+        asr.w   #1, d1
+        addi.w  #128, d1
+        move.w  #108, d2
+        bra.s   .have_pos
+    .proj_ok:
+        /* Convert $028900 output to screen coords matching $02A97C (+32 X, +16 Y, -14 half-height) */
+        addi.w  #32, d1
+        addi.w  #2, d2
+    .have_pos:
+        /* Clamp initial Y into visible driving viewport (60..112) */
+        cmpi.w  #60, d2
+        bge.s   .y_min_ok
+        move.w  #60, d2
+    .y_min_ok:
+        cmpi.w  #112, d2
+        ble.s   .y_max_ok
+        move.w  #112, d2
+    .y_max_ok:
+
+        /* Immediately hide & mark planted roadside sign for native despawn at $026C76 */
+        move.w  #0xFF80, (a0)
+
+        /* Find a free flying-sign slot (or overwrite slot 0 if all full) */
+        lea     0x{FLYING_SIGN_RAM:08X}.l, a1
+        moveq   #{MAX_FLYING_SIGNS - 1}, d3
+    .find_slot:
+        tst.w   (a1)
+        beq.s   .got_slot
+        lea     {SLOT_SIZE}(a1), a1
+        dbra    d3, .find_slot
+        lea     0x{FLYING_SIGN_RAM:08X}.l, a1
+
+    .got_slot:
+        move.w  #1, 0(a1)               /* active / age = 1 */
+        move.w  d1, 2(a1)               /* center X */
+        move.w  d2, 4(a1)               /* center Y */
+
+        /* Outward VX & spin direction based on which side of the car struck the sign */
+        tst.w   d4
+        blt.s   .hit_left
+        /* Struck on right side: drift right, spin clockwise (+1) */
+        move.w  #{LAUNCH_VX_BASE}, d5
+        move.w  #1, d6
+        bra.s   .set_vel
+    .hit_left:
+        /* Struck on left side: drift left, spin counter-clockwise (-1) */
+        move.w  #{-LAUNCH_VX_BASE}, d5
+        move.w  #-1, d6
+    .set_vel:
+        /* Add a bit of extra outward push proportional to impact offset (d4 >> 4) */
+        move.w  d4, d3
+        asr.w   #4, d3
+        add.w   d3, d5
+        /* Clamp VX to [-12, +12] */
+        cmpi.w  #-12, d5
+        bge.s   .vx_min_ok
+        move.w  #-12, d5
+    .vx_min_ok:
+        cmpi.w  #12, d5
+        ble.s   .vx_max_ok
+        move.w  #12, d5
+    .vx_max_ok:
+        move.w  d5, 6(a1)               /* vx */
+        move.w  #{LAUNCH_VY}, 8(a1)     /* vy */
+        clr.w   10(a1)                  /* angle = 0 (starts upright!) */
+        move.w  d6, 12(a1)              /* spin_dir (+1 or -1) */
+        clr.w   14(a1)                  /* reserved */
+
+        /* Trigger metallic PSG "CLANG-WHIRRR!" SFX */
+        move.l  #0x{sfx_addr:08X}, 0x{psg_ptr_addr:08X}.l
+
+        movem.l (sp)+, d0-d7/a0-a3
+        rts
+    """)
+    rom.patch_jmp(
+        0x026F20,
+        sign_hit_cave,
+        expected=bytes.fromhex("4A7900FF172A"),
+    )
+
+    # 6. Hook driving render loop at $033270 (right after $027EC8 road/car draw,
+    #    before $028CE0 banners and $025A16 HUD) to update & draw flying signs.
+    #    Because $0009BC reverses the SAT, emitting here puts flying signs IN FRONT
+    #    of the VMAX and road, and BEHIND the dashboard/HUD/banners!
+    draw_signs_cave = rom.alloc_asm(f"""
+        movem.l d0-d7/a0-a6, -(sp)
+
+        /* Save driving clip bounds & relax right/top bounds so large flying signs
+           don't prematurely clip near the screen edges */
+        move.w  0x00FF0076.l, -(sp)
+        move.w  0x00FF0078.l, -(sp)
+        move.w  0x00FF007A.l, -(sp)
+        move.w  0x00FF007C.l, -(sp)
+        move.w  #0x0060, 0x00FF0076.l   /* X min = -32 */
+        move.w  #0x01C0, 0x00FF0078.l   /* X max = 320 */
+        move.w  #0x0040, 0x00FF007A.l   /* Y min = -64 */
+        move.w  #0x0108, 0x00FF007C.l   /* Y max = 136 (above dashboard) */
+
+        lea     0x{FLYING_SIGN_RAM:08X}.l, a3
+        moveq   #{MAX_FLYING_SIGNS - 1}, d7
+
+    .slot_loop:
+        move.w  0(a3), d4               /* age (0 = inactive) */
+        beq.w   .next_slot
+
+        /* Compute scale index 0..3 from age >> 1 (tick 1=0, 2-3=1, 4-5=2, 6+=3) */
+        move.w  d4, d0
+        lsr.w   #1, d0
+        cmpi.w  #3, d0
+        ble.s   .scale_ok
+        moveq   #3, d0
+    .scale_ok:
+        lsl.w   #3, d0                  /* scale * 8 */
+        move.w  10(a3), d1              /* angle 0..7 */
+        andi.w  #7, d1
+        add.w   d1, d0
+        addi.w  #{SIGN_SPRITE_BASE}, d0 /* sprite_id = $FD + scale*8 + angle */
+
+        /* Look up metasprite (w, h) to center it at (x, y) */
+        movea.l 0x00FF0084.l, a2
+        move.w  d0, d3
+        lsl.w   #2, d3
+        move.l  (a2, d3.w), d3
+        andi.l  #0x00FFFFFF, d3
+        movea.l d3, a2
+        move.w  0(a2), d5               /* width */
+        move.w  2(a2), d6               /* height */
+        lsr.w   #1, d5                  /* half_w */
+        lsr.w   #1, d6                  /* half_h */
+
+        move.w  2(a3), d1               /* center X */
+        sub.w   d5, d1                  /* top-left X */
+        move.w  4(a3), d2               /* center Y */
+        sub.w   d6, d2                  /* top-left Y */
+
+        /* Draw metasprite using top-left anchor ($FF0074 = $FF) */
+        move.w  #0x00FF, 0x00FF0074.l
+        movem.l d4/d7/a3, -(sp)
+        jsr     0x0000083C.l
+        movem.l (sp)+, d4/d7/a3
+        clr.w   0x00FF0074.l
+
+        /* Advance flying sign physics */
+        move.w  6(a3), d0               /* vx */
+        add.w   d0, 2(a3)               /* x += vx */
+        move.w  8(a3), d0               /* vy */
+        add.w   d0, 4(a3)               /* y += vy */
+        addi.w  #{GRAVITY_Y}, 8(a3)     /* vy += gravity */
+
+        move.w  12(a3), d0              /* spin_dir */
+        add.w   d0, 10(a3)              /* angle += spin_dir */
+        andi.w  #7, 10(a3)
+
+        addq.w  #1, 0(a3)               /* age++ */
+
+        /* Despawn if expired or off-screen */
+        cmpi.w  #{MAX_LIFE_TICKS}, 0(a3)
+        bgt.s   .kill_slot
+        cmpi.w  #-48, 4(a3)
+        blt.s   .kill_slot
+        cmpi.w  #-48, 2(a3)
+        blt.s   .kill_slot
+        cmpi.w  #368, 2(a3)
+        ble.s   .next_slot
+    .kill_slot:
+        clr.w   0(a3)
+
+    .next_slot:
+        lea     {SLOT_SIZE}(a3), a3
+        dbra    d7, .slot_loop
+
+        /* Restore driving clip bounds */
+        move.w  (sp)+, 0x00FF007C.l
+        move.w  (sp)+, 0x00FF007A.l
+        move.w  (sp)+, 0x00FF0078.l
+        move.w  (sp)+, 0x00FF0076.l
+
+        movem.l (sp)+, d0-d7/a0-a6
+        jmp     0x00028CE0.l
+    """)
+    rom.patch_jsr(
+        0x033270,
+        draw_signs_cave,
+        expected=bytes.fromhex("4EB900028CE0"),
+    )

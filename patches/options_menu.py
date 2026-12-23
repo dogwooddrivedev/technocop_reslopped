@@ -16,8 +16,8 @@ How it works:
       * $FF0068 (word): opt_time_limit  (0=Adjusted, 1=Original, 2=Off)
       * $FF006A (word): opt_reload_mode (0=Automatic, 1=None)
   - Uses Technocop's native 4x7 narrow HUD bitmap font ($001406, 2 glyphs packed
-    per 8x8 tile) so the overlay is crisp, compact, and centered in a 24x12-tile
-    (192x96 px) cyber-terminal frame (cols 8..31, rows 5..16) with generous view
+    per 8x8 tile) so the overlay is crisp, compact, and centered in a 24x9-tile
+    (192x72 px) cyber-terminal frame (cols 8..31, rows 6..14) with generous view
     of the title artwork around it:
       * Palette 0: deep midnight-navy interior ($400), cyber-blue double bevel
         with gold corner brackets, silver-white ($AAA) labels & unselected values
@@ -62,11 +62,14 @@ RAM_MENU_PREV_DPAD = 0x00FF2E60   # word: previous frame's D-pad bits ($0F)
 RAM_MENU_DIRTY = 0x00FF2E62       # word: non-zero => redraw dynamic rows next VBlank
 
 # Overlay geometry on Plane A ($C000, 64x32 tilemap, 40x28 visible)
-# 24x11 tiles = 192x88 px, centered horizontally (cols 8..31, 64 px L/R margins)
-# and vertically above TECHNOCOP (rows 5..15, Y = 40..127; TECHNOCOP at Y = 154)
+# 24x9 tiles = 192x72 px, centered horizontally (cols 8..31, 64 px L/R margins)
+# and vertically above TECHNOCOP (rows 6..14, Y = 48..119; TECHNOCOP at Y = 154)
 BOX_COL = 8
 BOX_WIDTH = 24
-BOX_TOP_ROW = 5
+BOX_TOP_ROW = 6
+# Pixel row (0..7) inside BOX_TOP_ROW + 1 where ">START" begins.
+# 5 gives: 9px top margin, 12px START->options gap, 9px between options, 10px bottom margin.
+START_Y_OFFSET = 5
 
 # VRAM destination for deduplicated 4bpp tiles ($F600..$FFFF = 80 free tiles: $7B0..$7FF)
 VRAM_TILE_BASE_ADDR = 0xF600
@@ -320,6 +323,65 @@ def _make_underline_row(atlas: _TileAtlas, start_slot: int, length: int) -> byte
     return b"".join(struct.pack(">H", w) for w in row)
 
 
+def _make_shifted_start_rows(
+    atlas: _TileAtlas,
+    is_selected: bool,
+    y_offset: int,
+) -> tuple[bytes, bytes]:
+    """
+    Build the two 24-word Plane A rows (BOX_TOP_ROW+1, BOX_TOP_ROW+2) for '>START'
+    positioned at sub-tile vertical offset `y_offset` (0..7) so START sits as its own
+    block ~12 px above the grouped options block while keeping balanced top/bottom margins.
+    """
+    assert 0 <= y_offset <= 7
+    pal = 3 if is_selected else 0
+    fg = P3_PINK_NEON if is_selected else COL_SILVER
+    bg = P3_BG_NAVY if is_selected else COL_BG_NAVY
+
+    top_row = [atlas.nt_word(atlas.key_to_idx[("bg",)], pal=0)] * BOX_WIDTH
+    bot_row = [atlas.nt_word(atlas.key_to_idx[("bg",)], pal=0)] * BOX_WIDTH
+    top_row[0] = bot_row[0] = atlas.nt_word(atlas.key_to_idx[("l",)], pal=0)
+    top_row[BOX_WIDTH - 1] = bot_row[BOX_WIDTH - 1] = atlas.nt_word(
+        atlas.key_to_idx[("r",)], pal=0
+    )
+
+    if is_selected:
+        PB, PK, PM = P3_BG_NAVY, P3_PINK_BRIGHT, P3_MAGENTA_HOT
+        cur_glyph = [
+            [PB, PB, PB, PB, PK, PB, PB, PB],
+            [PB, PB, PB, PB, PM, PK, PB, PB],
+            [PB, PB, PB, PB, PB, PM, PK, PB],
+            [PB, PB, PB, PB, PB, PB, PK, PB],
+            [PB, PB, PB, PB, PB, PM, PK, PB],
+            [PB, PB, PB, PB, PM, PK, PB, PB],
+            [PB, PB, PB, PB, PK, PB, PB, PB],
+        ]
+        grid = [[PB] * 8 for _ in range(16)]
+        for r in range(7):
+            grid[y_offset + r] = cur_glyph[r]
+        ti = atlas.add(("start_cur_top", y_offset), _pack_4bpp_tile(grid[:8]))
+        bi = atlas.add(("start_cur_bot", y_offset), _pack_4bpp_tile(grid[8:]))
+        top_row[2] = atlas.nt_word(ti, pal=3)
+        bot_row[2] = atlas.nt_word(bi, pal=3)
+
+    for idx, pair in enumerate(("ST", "AR", "T ")):
+        lg = _extract_hud_glyph_4x8(atlas.rom, pair[0], fg, bg)
+        rg = _extract_hud_glyph_4x8(atlas.rom, pair[1], fg, bg)
+        grid = [[bg] * 8 for _ in range(16)]
+        for r in range(7):
+            grid[y_offset + r] = lg[r] + rg[r]
+        ti = atlas.add(("pair_shift_top", pair, pal, y_offset), _pack_4bpp_tile(grid[:8]))
+        bi = atlas.add(("pair_shift_bot", pair, pal, y_offset), _pack_4bpp_tile(grid[8:]))
+        col = 3 + idx  # slot 4 -> tile 2 -> row[1 + 2] = row[3]
+        top_row[col] = atlas.nt_word(ti, pal=pal)
+        bot_row[col] = atlas.nt_word(bi, pal=pal)
+
+    return (
+        b"".join(struct.pack(">H", w) for w in top_row),
+        b"".join(struct.pack(">H", w) for w in bot_row),
+    )
+
+
 def _build_overlay_assets(rom: RomImage) -> tuple[bytes, dict[str, bytes]]:
     """Build deduplicated 4bpp tile atlas and all static & dynamic 24-word Plane A rows."""
     atlas = _TileAtlas(rom)
@@ -337,13 +399,13 @@ def _build_overlay_assets(rom: RomImage) -> tuple[bytes, dict[str, bytes]]:
     )
     blank = _make_text_row(atlas, [])
 
-    # Row 7: START (cursor at slot 3, "START" at slots 4..8)
-    rows_start = b"".join([
-        _make_text_row(atlas, [(4, "START", False)], cursor=False),
-        _make_text_row(atlas, [(4, "START", True)], cursor=True),
-    ])
+    # Rows +1..+2: START (sub-tile shifted for 9px top margin & 12px gap to options)
+    st_unsel_top, st_unsel_bot = _make_shifted_start_rows(atlas, False, START_Y_OFFSET)
+    st_sel_top, st_sel_bot = _make_shifted_start_rows(atlas, True, START_Y_OFFSET)
+    rows_start_top = st_unsel_top + st_sel_top
+    rows_start_bot = st_unsel_bot + st_sel_bot
 
-    # Row 10: TIME LIMITS
+    # Row +4: TIME LIMITS
     # Half-tile slots (0..43):
     #   > @ 3 | "TIME LIMITS" @ 4..14 | 3 spaces | "ADJUSTED" @ 18..25 |
     #   2 spaces | "ORIGINAL" @ 28..35 | 2 spaces | "OFF" @ 38..40
@@ -369,7 +431,7 @@ def _build_overlay_assets(rom: RomImage) -> tuple[bytes, dict[str, bytes]]:
         _make_underline_row(atlas, 38, 3),
     ])
 
-    # Row 13: GUN RELOAD
+    # Row +6: GUN RELOAD
     # Half-tile slots (0..43):
     #   > @ 3 | "GUN RELOAD" @ 4..13 | "AUTOMATIC" @ 18..26 | "NONE" @ 30..33
     rows_reload = b"".join([
@@ -399,7 +461,8 @@ def _build_overlay_assets(rom: RomImage) -> tuple[bytes, dict[str, bytes]]:
         "top": b"".join(struct.pack(">H", w) for w in top_border),
         "bot": b"".join(struct.pack(">H", w) for w in bot_border),
         "blank": blank,
-        "start": rows_start,
+        "start_top": rows_start_top,
+        "start_bot": rows_start_bot,
         "time": rows_time,
         "time_ul": rows_time_ul,
         "reload": rows_reload,
@@ -499,19 +562,10 @@ def apply(rom: RomImage) -> None:
         move.l  #0x{row_cmd(BOX_TOP_ROW + 0):08X}, d0
         bsr.w   .write_row
         lea.l   0x{tbl_addrs['blank']:08X}.l, a0
-        move.l  #0x{row_cmd(BOX_TOP_ROW + 1):08X}, d0
-        bsr.w   .write_row
-        lea.l   0x{tbl_addrs['blank']:08X}.l, a0
         move.l  #0x{row_cmd(BOX_TOP_ROW + 3):08X}, d0
         bsr.w   .write_row
-        lea.l   0x{tbl_addrs['blank']:08X}.l, a0
-        move.l  #0x{row_cmd(BOX_TOP_ROW + 4):08X}, d0
-        bsr.w   .write_row
-        lea.l   0x{tbl_addrs['blank']:08X}.l, a0
-        move.l  #0x{row_cmd(BOX_TOP_ROW + 9):08X}, d0
-        bsr.w   .write_row
         lea.l   0x{tbl_addrs['bot']:08X}.l, a0
-        move.l  #0x{row_cmd(BOX_TOP_ROW + 10):08X}, d0
+        move.l  #0x{row_cmd(BOX_TOP_ROW + 8):08X}, d0
         bsr.w   .write_row
 
         /* Play crisp open blip */
@@ -662,18 +716,26 @@ def apply(rom: RomImage) -> None:
         dbra    d1, .wr_loop
         rts
 
-    /* Helper: redraw the 5 dynamic rows (START, TIME LIMITS + ul, GUN RELOAD + ul) */
+    /* Helper: redraw the 6 dynamic rows (START top/bot, TIME LIMITS + ul, GUN RELOAD + ul) */
     .draw_dynamic_rows:
-        /* Row 7: START */
-        lea.l   0x{tbl_addrs['start']:08X}.l, a0
+        /* Rows +1..+2: START (sub-tile shifted) */
+        lea.l   0x{tbl_addrs['start_top']:08X}.l, a0
         tst.w   0x{RAM_MENU_CURSOR:08X}.l
-        bne.b   .start_row_go
+        bne.b   .start_top_go
         adda.w  #{row_stride}, a0
-    .start_row_go:
+    .start_top_go:
+        move.l  #0x{row_cmd(BOX_TOP_ROW + 1):08X}, d0
+        bsr.w   .write_row
+
+        lea.l   0x{tbl_addrs['start_bot']:08X}.l, a0
+        tst.w   0x{RAM_MENU_CURSOR:08X}.l
+        bne.b   .start_bot_go
+        adda.w  #{row_stride}, a0
+    .start_bot_go:
         move.l  #0x{row_cmd(BOX_TOP_ROW + 2):08X}, d0
         bsr.w   .write_row
 
-        /* Row 10: TIME LIMITS (index = (cursor == 1 ? 3 : 0) + opt_time) */
+        /* Row +4: TIME LIMITS (index = (cursor == 1 ? 3 : 0) + opt_time) */
         move.w  0x{RAM_OPT_TIME_LIMIT:08X}.l, d2
         cmpi.w  #1, 0x{RAM_MENU_CURSOR:08X}.l
         bne.b   .time_row_idx
@@ -682,18 +744,18 @@ def apply(rom: RomImage) -> None:
         mulu.w  #{row_stride}, d2
         lea.l   0x{tbl_addrs['time']:08X}.l, a0
         adda.w  d2, a0
-        move.l  #0x{row_cmd(BOX_TOP_ROW + 5):08X}, d0
+        move.l  #0x{row_cmd(BOX_TOP_ROW + 4):08X}, d0
         bsr.w   .write_row
 
-        /* Row 11: TIME LIMITS underline */
+        /* Row +5: TIME LIMITS underline */
         move.w  0x{RAM_OPT_TIME_LIMIT:08X}.l, d2
         mulu.w  #{row_stride}, d2
         lea.l   0x{tbl_addrs['time_ul']:08X}.l, a0
         adda.w  d2, a0
-        move.l  #0x{row_cmd(BOX_TOP_ROW + 6):08X}, d0
+        move.l  #0x{row_cmd(BOX_TOP_ROW + 5):08X}, d0
         bsr.w   .write_row
 
-        /* Row 12: GUN RELOAD (index = (cursor == 2 ? 2 : 0) + opt_reload) */
+        /* Row +6: GUN RELOAD (index = (cursor == 2 ? 2 : 0) + opt_reload) */
         move.w  0x{RAM_OPT_RELOAD_MODE:08X}.l, d2
         cmpi.w  #2, 0x{RAM_MENU_CURSOR:08X}.l
         bne.b   .reload_row_idx
@@ -702,15 +764,15 @@ def apply(rom: RomImage) -> None:
         mulu.w  #{row_stride}, d2
         lea.l   0x{tbl_addrs['reload']:08X}.l, a0
         adda.w  d2, a0
-        move.l  #0x{row_cmd(BOX_TOP_ROW + 7):08X}, d0
+        move.l  #0x{row_cmd(BOX_TOP_ROW + 6):08X}, d0
         bsr.w   .write_row
 
-        /* Row 13: GUN RELOAD underline */
+        /* Row +7: GUN RELOAD underline */
         move.w  0x{RAM_OPT_RELOAD_MODE:08X}.l, d2
         mulu.w  #{row_stride}, d2
         lea.l   0x{tbl_addrs['reload_ul']:08X}.l, a0
         adda.w  d2, a0
-        move.l  #0x{row_cmd(BOX_TOP_ROW + 8):08X}, d0
+        move.l  #0x{row_cmd(BOX_TOP_ROW + 7):08X}, d0
         bsr.w   .write_row
         rts
     """)

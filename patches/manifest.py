@@ -24,6 +24,7 @@ PATCHES: list[tuple[str, bool]] = [
     ("driving_arrival_polish", True),
     ("driving_start_polish", True),
     ("hydraulic_wheel_rams", True),
+    ("smashable_roadside_signs", True),
     ("dedicated_weapon_buttons", True),
     ("onfoot_start_hint", True),
     ("duck_under_throws", True),

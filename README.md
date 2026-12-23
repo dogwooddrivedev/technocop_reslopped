@@ -15,27 +15,27 @@ I used Gemini *heavily* in creating this patch. The fun for me was identifying w
 
 ## Improvements
 ### Gameplay
-- **Faster Shooting** - Removes gun-draw for faster first shots and trims holster animation.
-- **Hold-to-Crouch** - Hold Down to crouch, release to stand immediately.
-- **Animated Magnum Reload** (default) / **No Magnum Reload** (optional) - Replaces invisible reload delay with animation and sound effect. Optionally set to no reload.
-- **60% Look-Ahead Camera** - Keeps 60% of the screen in front of Technocop.
-- **Shoot While Walking** - Full run-and-gun movement.
 - **Adjusted Mission Timers** - Fixes timers to real time. Rebalances all mission durations. Freezes the on-foot wrist timer once the stage boss is encountered; It didn't do anything after that point.
-- **Unlimited Stamina** - Removes stamina. Did you know that every time you jumped, it used stamina? That's why sometimes you wouldn't jump.
+- **Faster Shooting** - Removes gun-draw for faster first shots and trims holster animation.
+- **Hold to Crouch** - Hold Down to crouch, release to stand immediately.
+- **Animated Magnum Reload** (default) / **No Magnum Reload** (optional) - Replaces invisible reload delay with animation and sound effect. Optionally set to no reload.
+- **Shoot While Walking** - Full run-and-gun action.
 - **Magnum Ammo Meter** - Repurposes the unused stamina meter to show remaining Magnum ammo.
-- **Driving Arrival & Pull-Over Polish** - Calibrates driving distance to count down to `00.0` instead of `00.4`. Reduces arrival sequence lead-in time, speeds up auto-braking pull-over, and removes weird behavior when crashing during this sequence.
-- **Driving Start Auto-Accelerate** - Auto-accelerates to `30 MPH` at the start of every driving stage.
-- **On-Screen Control Hints** - I'm not going to make you look up the instructions.
-- **Improved Hydraulic Wheel Rams** - Enemy cars are now shoved by the Stage 5+ Wheel Rams.
-- **Smashable Roadside Signs** - Driving into roadside signs now launches them spinning up toward the camera with a metallic impact SFX instead of crashing the VMAX (trees still crash the car).
 - **Dedicated Weapon Buttons & Net Improvements** - Maps **B** directly to Magnum and **C** directly to Net/Snare Gun. Allows firing the Net Gun while crouched. Removes the 2-second post-net reload lockout. Replaces the Net Gun's original muzzle flash + gunshot SFX with its own sound.
 - **Duck Under Thrown Objects** - Ducking now actually dodges thrown objects and gun shots, and thrown projectiles are raised so they sail cleanly over Technocop's head when crouched.
 - **On-foot Damage Feedback** - Adds slight knockback and invulnerability on non-lethal on-foot hits. Makes it clear you got hit.
 - **Boss Behavior** - Some bosses just stood there and let you kill them (boss 1, for instance). Now they at least show some emotion and self-preservation.
+- **60% Look-Ahead Camera** - Keeps 60% of the screen in front of Technocop.
+- **Unlimited Stamina** - Removes stamina. Did you know that every time you jumped, it used stamina? That's why sometimes you wouldn't jump.
+- **Driving Arrival & Pull-Over Polish** - Calibrates driving distance to count down to `00.0` instead of `00.4`. Reduces arrival sequence lead-in time, speeds up auto-braking pull-over, and removes weird behavior when crashing during this sequence.
+- **Driving Start Auto-Accelerate** - Auto-accelerates to `30 MPH` at the start of every driving stage.
+- **Improved Hydraulic Wheel Rams** - Enemy cars are now shoved by the Stage 5+ Wheel Rams.
+- **Smashable Road Signs & Motorcycles** - The VMAX can't be stopped (except by trees and cars). Road signs and motorcycle enemies get launched spinning toward the camera (ramming a motorcycle still deals light damage and slows you down briefly).
 
 ### Presentation & Menus
 - **Title Screen Options Overlay**
 - **Additional Animations & SFX** - Gemini was able to repurpose some of the existing sprites to add new animations (e.g., boss 1 running away before surrendering) and to create new SFX. I really appreciated its can-do attitude when I asked it to do stuff like that.
+- **On-Screen Control Hints** - I'm not going to make you look up the instructions.
 
 ### Stock ROM Bugfixes
 I asked Gemini to find any stock bugs. Assuming these are all legit, it's pretty cool that an agent can debug some random 40-year-old game.

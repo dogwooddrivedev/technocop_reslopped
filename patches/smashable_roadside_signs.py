@@ -1,5 +1,5 @@
 """
-patches/smashable_roadside_signs.py — Smash through roadside signs while keeping tree crashes.
+patches/smashable_roadside_signs.py — Smash through roadside signs and motorcycles while keeping tree/car crashes.
 
 Vanilla behavior:
   - Driving roadside objects live in $FF17CA..$FF1819 (10 × 8-byte slots, count $FF16F6),
@@ -10,22 +10,31 @@ Vanilla behavior:
       * type 14 ($000E): swept green tree  (sprites $001B..$0023)
   - $026D1E / $026DC6 checks roadside collisions and jumps to $026F20 for ALL types,
     triggering spinout ($FF1666), damage ($FF1704 -= 10), and crash SFX #$04.
+  - Driving enemy/traffic vehicles live in $FF181A (active) / $FF1842 (10 × $40B structs),
+    where type 1 ($0001) is the motorcycle enemy (sid $002E @ ROM $019618, 22×30 Pal 2).
+    $0267BE checks vehicle collisions and runs full bounceback/blocking physics at $02697C
+    even for lightweight motorcycles.
 
 Patched behavior:
   1. Relocates the driving sprite pointer table ($007D24, 253 entries $00..$FC) into
-     expanded ROM (updating $033174) and appends 32 custom 4bpp Palette 2 metasprites
-     ($00FD..$011C): 4 camera-approaching scale levels (1.0x, 1.4x, 1.9x, 2.5x) ×
-     8 rotation angles (0..315 deg in 45-deg steps) generated from the native 16×29
-     roadside sign pixel art.
-  2. Hooks $026F20: tree types (0, 13, 14) still execute the stock spinout/damage crash,
-     while roadside signs (type 3) are immediately knocked off the road ($FF80 Z),
-     launched into a 4-slot flying-sign array ($FF2700..$FF273F) spinning upward and
-     growing toward the camera, and accompanied by a custom 60 Hz SN76489 PSG metallic
-     "CLANG-WHIRRR!" impact SFX (via tools/psg_sfx.py).
-  3. Hooks $033270 (right after $027EC8 road/car rendering, before $028CE0 HUD/banners)
-     so flying signs render in front of the VMAX and road (due to $0009BC SAT reversal)
-     while staying cleanly behind the dashboard/banners.
-  4. Hooks $028D58 (driving_mission_init) to clear $FF2700..$FF273F on each driving stage.
+     expanded ROM (updating $033174) and appends 64 custom 4bpp Palette 2 metasprites:
+     - $00FD..$011C (32 entries): 4 scales (1.0x..2.5x) × 8 angles (0..315 deg) of the
+       native 16×29 roadside arrow sign.
+     - $011D..$013C (32 entries): 4 scales (1.0x..2.5x) × 8 angles (0..315 deg) of the
+       native 22×27 motorcycle enemy (sid $002E with ground shadow stripped).
+  2. Hooks $026F20 (roadside collision): trees (0, 13, 14) keep stock spinout/damage crash,
+     while roadside signs (type 3) launch spinning up toward the camera in the 4-slot
+     flying-object array ($FF2700..$FF273F) with a metallic PSG "CLANG-WHIRRR!" SFX and
+     zero spinout/damage.
+  3. Hooks $02697C (vehicle collision): cars/trucks keep stock collision & Wheel Rams
+     physics, while motorcycles (type 1) are immediately despawned (-2(a0) = 0) and
+     launched spinning up toward the camera with a heavier PSG crunch/spin SFX, applying
+     a light penalty (MOTO_RAM_DAMAGE = 4 HP, ~25% speed/RPM slowdown, updating $FF164C
+     so $026D32 never false-triggers a decel spinout) without blocking or spinning out
+     the VMAX.
+  4. Hooks $033270 (after $027EC8 road/car draw, before $028CE0 banners/HUD) to update &
+     render all active flying signs/motorcycles in front of the VMAX and road.
+  5. Hooks $028D58 (driving_mission_init) to clear $FF2700..$FF273F on each driving stage.
 """
 
 from __future__ import annotations
@@ -42,33 +51,42 @@ from tools.psg_sfx import (
 )
 from tools.rom_lib import RomImage
 
-NAME = "Smashable Roadside Signs"
+NAME = "Smashable Roadside Signs & Motorcycles"
 DESCRIPTION = (
-    "Driving into roadside signs launches them spinning up toward the camera "
-    "with a metallic PSG smash SFX instead of crashing the VMAX (trees still crash)."
+    "Driving into roadside signs or motorcycle enemies launches them spinning up "
+    "toward the camera instead of stopping/crashing the VMAX (motorcycles deal light "
+    "damage & slowdown; trees and cars still collide normally)."
 )
 
 # ---------------------------------------------------------------------------
 # Tunable constants
 # ---------------------------------------------------------------------------
 SIGN_TYPE_ID = 0x0003          # Type 3 in $029576 / $02957E = roadside arrow sign
+MOTO_TYPE_ID = 0x0001          # Type 1 in $02957E = motorcycle enemy (sid $002E)
 FLYING_SIGN_RAM = 0x00FF2700   # 4 slots × 16 bytes ($FF2700..$FF273F), unused in driving
 MAX_FLYING_SIGNS = 4
 SLOT_SIZE = 16
 
-LAUNCH_VY = -14                # Brisk upward velocity toward & over the camera (px / 15-FPS tick)
-GRAVITY_Y = 0                  # Keeps sign soaring cleanly past the top of the windshield
+LAUNCH_VY = -14                # Brisk upward velocity for signs (px / 15-FPS tick)
+MOTO_LAUNCH_VY = -13           # Slightly heavier upward launch for motorcycles
+GRAVITY_Y = 0                  # Keeps launched objects soaring cleanly past the windshield
 LAUNCH_VX_BASE = 6             # Brisk outward horizontal drift away from car center
 MAX_LIFE_TICKS = 10            # ~0.67s flight past the camera
-SCALE_STEP_TICKS = 2           # Scale ramps: tick 1=1.0x, 2-3=1.4x, 4-5=1.9x, 6+=2.5x
 
-# Custom PSG metallic "CLANG-WHIRRR!" volume offset (0 = max, +7 = -14 dB)
+# Motorcycle ram penalty (light damage + noticeable slowdown, no spinout)
+MOTO_RAM_DAMAGE = 4            # HP lost on ramming a motorcycle (vs 10 for a tree crash)
+MOTO_SPEED_SLOW_SHIFT = 2      # Subtract speed >> 2 (-25% Z-speed and RPM)
+
+# Custom PSG SFX volume offsets (0 = max, +7 = -14 dB)
 SIGN_SFX_ATTEN_OFFSET = 5
+MOTO_SFX_ATTEN_OFFSET = 4
 
 # Custom sprite IDs appended after vanilla driving table ($00..$FC)
 VANILLA_DRIVING_SPRITES = 0x00FD
-SIGN_SPRITE_BASE = VANILLA_DRIVING_SPRITES  # $00FD..$011C (32 entries: 4 scales × 8 angles)
+SIGN_SPRITE_BASE = VANILLA_DRIVING_SPRITES          # $00FD..$011C (32 entries)
+MOTO_SPRITE_BASE = SIGN_SPRITE_BASE + 32            # $011D..$013C (32 entries)
 SIGN_SCALES = (1.0, 1.4, 1.9, 2.5)
+MOTO_SCALES = (1.0, 1.35, 1.75, 2.2)                # Motorcycle is wider (22×27), fits 64×64 cleanly
 SIGN_ANGLES = 8                # 0, 45, 90, 135, 180, 225, 270, 315 degrees
 
 # Exact native 16×27 Palette 2 pixel matrix of driving sid $0000 (roadside arrow sign)
@@ -110,6 +128,34 @@ def _parse_sign_grid() -> list[list[int]]:
     grid: list[list[int]] = []
     for row in NATIVE_SIGN_ART:
         grid.append([0 if ch == "." else int(ch, 16) for ch in row])
+    return grid
+
+
+def _extract_moto_grid(rom: RomImage) -> list[list[int]]:
+    """Read native driving sid $002E (motorcycle enemy @ ROM $019618, 22×30 Pal 2)
+    and strip its dark ground-shadow oval (palette index 8 in bottom rows) so the
+    biker + motorcycle tumble cleanly through the air."""
+    entry = rom.read_u32(0x007D24 + 0x2E * 4)
+    addr = entry & 0x00FFFFFF
+    w = rom.read_u16(addr)
+    h = rom.read_u16(addr + 2)
+    # sid $002E is a single 3×4-tile piece starting at addr + 8
+    p = addr + 8
+    grid = [[0] * w for _ in range(h)]
+    for tx in range(3):
+        for ty in range(4):
+            for row in range(8):
+                for col in range(4):
+                    b = rom.data[p]
+                    p += 1
+                    for k, c in enumerate(((b >> 4) & 0xF, b & 0xF)):
+                        x, y = tx * 8 + col * 2 + k, ty * 8 + row
+                        if x < w and y < h:
+                            # Strip ground shadow (color 8 only exists in the tire shadow)
+                            grid[y][x] = 0 if c == 8 else c
+    # Crop trailing all-zero shadow rows (rows 27..29)
+    while grid and all(c == 0 for c in grid[-1]):
+        grid.pop()
     return grid
 
 
@@ -261,6 +307,50 @@ def _build_sign_smash_sfx() -> bytes:
     return encode_psg_script(frames)
 
 
+def _build_moto_ram_sfx() -> bytes:
+    """Synthesize a punchy heavy crunch + tumbling bike SFX on SN76489 PSG (60 Hz).
+
+    Heavier than the roadside sign clang: deep white-noise crunch + low metallic thud
+    followed by a quick spinning engine/metal flutter.
+    """
+    a = MOTO_SFX_ATTEN_OFFSET
+    frames: list[list[int]] = []
+
+    # Frames 0-2: heavy metallic crunch (lower noise rate=2 + low bass thud Ch0/Ch1)
+    frames.append(
+        psg_tone(0, 320) + psg_vol(0, 0, a)
+        + psg_tone(1, 440) + psg_vol(1, 1, a)
+        + psg_noise(white=True, rate=2) + psg_vol(3, 0, a)
+    )
+    frames.append(
+        psg_tone(0, 260) + psg_vol(0, 1, a)
+        + psg_tone(1, 380) + psg_vol(1, 2, a)
+        + psg_noise(white=True, rate=1) + psg_vol(3, 1, a)
+    )
+    frames.append(
+        psg_tone(0, 220) + psg_vol(0, 2, a)
+        + psg_tone(1, 340) + psg_vol(1, 4, a)
+        + psg_vol(3, 4, a)
+    )
+    frames.append(
+        psg_tone(0, 290) + psg_vol(0, 4, a)
+        + psg_vol(1, 8, a)
+        + psg_vol(3, 7, a)
+    )
+    # Frames 4-10: tumbling metal/bike flutter fading out
+    tumble_periods = [250, 200, 280, 215, 310, 240, 340]
+    tumble_vols = [5, 4, 6, 5, 7, 9, 12]
+    for i, (per, vol) in enumerate(zip(tumble_periods, tumble_vols)):
+        f = psg_tone(0, per) + psg_vol(0, vol, a)
+        if i == 0:
+            f += psg_vol(1, 15) + psg_vol(3, 10, a)
+        elif i == 1:
+            f += psg_vol(3, 15)
+        frames.append(f)
+
+    return encode_psg_script(frames)
+
+
 def _alloc_bytes(rom: RomImage, data: bytes, align: int = 2) -> int:
     addr = rom.alloc(len(data), align=align)
     rom.write_bytes(addr, data)
@@ -272,20 +362,25 @@ def apply(rom: RomImage) -> None:
     ensure_psg_player(rom)
     psg_ptr_addr = RAM_PSG_SFX_PTR
     sfx_addr = _alloc_bytes(rom, _build_sign_smash_sfx(), align=2)
+    moto_sfx_addr = _alloc_bytes(rom, _build_moto_ram_sfx(), align=2)
 
-    # 2. Generate 32 rotated & scaled sign metasprites (4 scales × 8 angles)
-    base_grid = _parse_sign_grid()
+    # 2. Generate 32 rotated & scaled sign metasprites ($00FD..$011C) +
+    #    32 rotated & scaled motorcycle metasprites ($011D..$013C)
     sprite_ptrs: list[int] = []
-    for scale in SIGN_SCALES:
-        for angle_idx in range(SIGN_ANGLES):
-            angle_deg = angle_idx * (360.0 / SIGN_ANGLES)
-            grid = _rotate_scale_grid(base_grid, scale, angle_deg)
-            ms_bytes = _encode_metasprite(grid)
-            ms_addr = _alloc_bytes(rom, ms_bytes, align=2)
-            # High byte 0x40 = Palette 2 (same palette as native roadside signs)
-            sprite_ptrs.append(0x40000000 | (ms_addr & 0x00FFFFFF))
+    for src_grid, scales in (
+        (_parse_sign_grid(), SIGN_SCALES),
+        (_extract_moto_grid(rom), MOTO_SCALES),
+    ):
+        for scale in scales:
+            for angle_idx in range(SIGN_ANGLES):
+                angle_deg = angle_idx * (360.0 / SIGN_ANGLES)
+                grid = _rotate_scale_grid(src_grid, scale, angle_deg)
+                ms_bytes = _encode_metasprite(grid)
+                ms_addr = _alloc_bytes(rom, ms_bytes, align=2)
+                # High byte 0x40 = Palette 2 (same palette as native signs & motorcycles)
+                sprite_ptrs.append(0x40000000 | (ms_addr & 0x00FFFFFF))
 
-    # 3. Relocate driving sprite pointer table ($007D24, 253 entries) and append our 32 entries
+    # 3. Relocate driving sprite pointer table ($007D24, 253 entries) and append our 64 entries
     vanilla_tbl = rom.read_bytes(0x007D24, VANILLA_DRIVING_SPRITES * 4)
     new_tbl_bytes = bytearray(vanilla_tbl)
     for ptr in sprite_ptrs:
@@ -418,7 +513,7 @@ def apply(rom: RomImage) -> None:
         move.w  #{LAUNCH_VY}, 8(a1)     /* vy */
         clr.w   10(a1)                  /* angle = 0 (starts upright!) */
         move.w  d6, 12(a1)              /* spin_dir (+1 or -1) */
-        clr.w   14(a1)                  /* reserved */
+        move.w  #{SIGN_SPRITE_BASE}, 14(a1) /* sprite_base = signs ($00FD) */
 
         /* Trigger metallic PSG "CLANG-WHIRRR!" SFX */
         move.l  #0x{sfx_addr:08X}, 0x{psg_ptr_addr:08X}.l
@@ -431,6 +526,142 @@ def apply(rom: RomImage) -> None:
         sign_hit_cave,
         expected=bytes.fromhex("4A7900FF172A"),
     )
+
+    # 5b. Hook vehicle collision hit handler at $02697C (driving_car_collision)
+    # Vanilla at $02697C:
+    #   0x02697C: 33FC 0001 00FF 1664   move.w #$1, $ff1664.l  (8 bytes)
+    # Register state at $02697C:
+    #   a0 = &driving_car_active[slot + 1] (so -2(a0) is this vehicle's active flag!)
+    #   a1 = &driving_car_structs[slot]    ((a1) = type_id, 2(a1) = X 16.16, 6(a1) = Z 16.16)
+    #   a2 = &$02957E[type_id * 16]
+    #   d6, d7 = outer loop offset & counter (must be preserved when returning to $0267EA!)
+    moto_hit_cave = rom.alloc_asm(f"""
+        /* Check if collided vehicle is a motorcycle enemy (type == {MOTO_TYPE_ID}) */
+        cmpi.w  #{MOTO_TYPE_ID}, (a1)
+        beq.s   .hit_moto
+
+        /* Not a motorcycle (car/truck): run original $02697C collision path */
+        move.w  #1, 0x00FF1664.l
+        jmp     0x00026984.l
+
+    .hit_moto:
+        movem.l d0-d7/a0-a3, -(sp)
+
+        /* Compute relative X vs player car: d4 = moto_x - car_x */
+        move.w  2(a1), d4
+        sub.w   0x00FF1634.l, d4
+
+        /* Project motorcycle's current screen position via $028900 before despawning */
+        move.w  6(a1), d0               /* world Z */
+        move.w  2(a1), d6               /* world X */
+        move.w  (a2), d7                /* scale count (10) */
+        movem.l d4/a0-a1, -(sp)
+        jsr     0x00028900.l            /* returns d1=screen_x, d2=screen_y, d0=scale */
+        movem.l (sp)+, d4/a0-a1
+        tst.w   d0
+        bge.s   .m_proj_ok
+        move.w  d4, d1
+        asr.w   #1, d1
+        addi.w  #128, d1
+        move.w  #108, d2
+        bra.s   .m_have_pos
+    .m_proj_ok:
+        addi.w  #32, d1
+        addi.w  #2, d2
+    .m_have_pos:
+        cmpi.w  #60, d2
+        bge.s   .m_ymin_ok
+        move.w  #60, d2
+    .m_ymin_ok:
+        cmpi.w  #112, d2
+        ble.s   .m_ymax_ok
+        move.w  #112, d2
+    .m_ymax_ok:
+
+        /* Immediately despawn motorcycle from active traffic array (-2(a0) in $FF181A) */
+        clr.w   -2(a0)
+
+        /* Light penalty for ramming a motorcycle:
+           1) Damage: -{MOTO_RAM_DAMAGE} HP (clamped >= 1 if $FF0022 != 0 during pull-over) */
+        subi.w  #{MOTO_RAM_DAMAGE}, 0x00FF1704.l
+        tst.w   0x00FF0022.l
+        beq.s   .m_hp_done
+        tst.w   0x00FF1704.l
+        bgt.s   .m_hp_done
+        move.w  #1, 0x00FF1704.l
+    .m_hp_done:
+
+        /* 2) Speed slowdown: -25% Z-speed ($FF1648) & RPM ($FF163C), and sync $FF164C
+              so $026D32's sudden-decel check never false-triggers a spinout! */
+        move.l  0x00FF1648.l, d0
+        move.l  d0, d3
+        asr.l   #{MOTO_SPEED_SLOW_SHIFT}, d3
+        sub.l   d3, d0
+        bge.s   .m_spd_ok
+        moveq   #0, d0
+    .m_spd_ok:
+        move.l  d0, 0x00FF1648.l
+        move.l  d0, 0x00FF164C.l
+
+        move.w  0x00FF163C.l, d0
+        move.w  d0, d3
+        lsr.w   #{MOTO_SPEED_SLOW_SHIFT}, d3
+        sub.w   d3, d0
+        move.w  d0, 0x00FF163C.l
+
+        /* Allocate a flying-object slot in $FF2700..$FF273F */
+        lea     0x{FLYING_SIGN_RAM:08X}.l, a3
+        moveq   #{MAX_FLYING_SIGNS - 1}, d3
+    .m_find_slot:
+        tst.w   (a3)
+        beq.s   .m_got_slot
+        lea     {SLOT_SIZE}(a3), a3
+        dbra    d3, .m_find_slot
+        lea     0x{FLYING_SIGN_RAM:08X}.l, a3
+
+    .m_got_slot:
+        move.w  #1, 0(a3)               /* active / age = 1 */
+        move.w  d1, 2(a3)               /* center X */
+        move.w  d2, 4(a3)               /* center Y */
+
+        tst.w   d4
+        blt.s   .m_hit_left
+        move.w  #{LAUNCH_VX_BASE}, d5
+        move.w  #1, d6
+        bra.s   .m_set_vel
+    .m_hit_left:
+        move.w  #{-LAUNCH_VX_BASE}, d5
+        move.w  #-1, d6
+    .m_set_vel:
+        move.w  d4, d3
+        asr.w   #4, d3
+        add.w   d3, d5
+        cmpi.w  #-12, d5
+        bge.s   .m_vx_min
+        move.w  #-12, d5
+    .m_vx_min:
+        cmpi.w  #12, d5
+        ble.s   .m_vx_max
+        move.w  #12, d5
+    .m_vx_max:
+        move.w  d5, 6(a3)               /* vx */
+        move.w  #{MOTO_LAUNCH_VY}, 8(a3) /* vy */
+        clr.w   10(a3)                  /* angle = 0 */
+        move.w  d6, 12(a3)              /* spin_dir (+1 or -1) */
+        move.w  #{MOTO_SPRITE_BASE}, 14(a3) /* sprite_base = motorcycles ($011D) */
+
+        /* Play heavier metallic crunch + bike tumble PSG SFX */
+        move.l  #0x{moto_sfx_addr:08X}, 0x{psg_ptr_addr:08X}.l
+
+        movem.l (sp)+, d0-d7/a0-a3
+        jmp     0x000267EA.l
+    """)
+    rom.patch_jmp(
+        0x02697C,
+        moto_hit_cave,
+        expected=bytes.fromhex("33FC000100FF"),
+    )
+    rom.nop_range(0x026982, 0x026984, expected=bytes.fromhex("1664"))
 
     # 6. Hook driving render loop at $033270 (right after $027EC8 road/car draw,
     #    before $028CE0 banners and $025A16 HUD) to update & draw flying signs.
@@ -468,7 +699,7 @@ def apply(rom: RomImage) -> None:
         move.w  10(a3), d1              /* angle 0..7 */
         andi.w  #7, d1
         add.w   d1, d0
-        addi.w  #{SIGN_SPRITE_BASE}, d0 /* sprite_id = $FD + scale*8 + angle */
+        add.w   14(a3), d0              /* sprite_id = sprite_base + scale*8 + angle */
 
         /* Look up metasprite (w, h) to center it at (x, y) */
         movea.l 0x00FF0084.l, a2

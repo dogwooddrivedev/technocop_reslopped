@@ -30,12 +30,12 @@ I used Gemini *heavily* in creating this patch. The fun for me was identifying w
 - **Driving Arrival & Pull-Over Polish** - Calibrates driving distance to count down to `00.0` instead of `00.4`. Reduces arrival sequence lead-in time, speeds up auto-braking pull-over, and removes weird behavior when crashing during this sequence.
 - **Driving Start Auto-Accelerate** - Auto-accelerates to `30 MPH` at the start of every driving stage.
 - **Improved Hydraulic Wheel Rams** - Enemy cars are now shoved by the Stage 5+ Wheel Rams.
-- **Smashable Road Signs & Motorcycles** - The VMAX can't be stopped (except by trees and cars). Road signs and motorcycle enemies get launched spinning toward the camera (ramming a motorcycle still deals light damage and slows you down briefly).
+- **Smashable Road Signs & Motorcycles** - The VMAX can't be stopped (except by trees and cars). Signs cause no damage or speed reduction, motorcycles cause a small amount.
 
 ### Presentation & Menus
-- **Title Screen Options Overlay**
 - **Additional Animations & SFX** - Gemini was able to repurpose some of the existing sprites to add new animations (e.g., boss 1 running away before surrendering) and to create new SFX. I really appreciated its can-do attitude when I asked it to do stuff like that.
 - **On-Screen Control Hints** - I'm not going to make you look up the instructions.
+- **Title Screen Options Overlay**
 
 ### Stock ROM Bugfixes
 I asked Gemini to find any stock bugs. Assuming these are all legit, it's pretty cool that an agent can debug some random 40-year-old game.

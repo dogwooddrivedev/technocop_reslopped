@@ -2,38 +2,38 @@
 
 Nobody likes Technocop! I remember seeing the screenshots in magazines and being baffled by the negative reviews. How could a game where you drive a Lambo and blast criminals into piles of gore not be the coolest thing ever?
 
-Almost 4 decades later, I finally got the chance to play it. Wow! Does it suck! Conceptually awesome, but the controls and other design decisions are death by a thousand papercuts. I'm sure the original team was working under budget and time constraints, so maybe ... with just a tweak here or there ...
+~35 years later, I finally got the chance to play it, and it is what it is: A medicore-at-best port of a mediocre-at-best computer game. It had the potential to be fun (if forgettable), but the controls and other design decisions lead to death by a thousand papercuts. It's shallow AND a struggle to play. But maybe with a few tweaks ...
 
-It turned out to be around 20 tweaks, but I think I got it as good as it's gonna get without becoming a totally different game (or without my learning how to code™). Speaking of ...
+It turned out to be around 20 tweaks, and I think this is as good as it's gonna get without becoming a totally different game (or without my learning to code™). Speaking of learning to code,
 
 ## AI Use
-I used Gemini *heavily* in creating this patch. The fun for me was identifying ways the game could be improved, and then figuring out solutions within the existing constraints of gameplay and the ROM. 
-
+I used Gemini *heavily* in creating this patch. The fun for me was identifying ways the game could be improved, and then figuring out solutions within the existing constraints of gameplay and the ROM. I do not consider this project a labor of love. It was something I would only do if I could direct someone or something else, and Gemini was the perfect tool for the job.
 
 **Note:** No copyrighted ROM files are included in this repository. You must supply your own legally obtained copy of `Technocop (USA).md` (`CRC32: 7459AD06`, 512 KB) to build or patch.
 
 
 ## Improvements
 ### Gameplay
-- **Adjusted Mission Timers** - Fixes timers to real time. Rebalances all mission durations. Freezes the on-foot wrist timer once the stage boss is encountered; It didn't do anything after that point.
-- **Faster Shooting** - Removes gun-draw for faster first shots and trims holster animation.
+- **Adjusted Mission Timers** - Fixes timers to real time. Rebalances all mission durations. Freezes the on-foot wrist timer once the stage boss is encountered.
+- **Shoot While Walking** - Full run-and-gun action.
+- **Faster Shooting** - Eliminates gun-draw for faster first shots and trims holster animation.
+- **Increased look-ahead** - Keeps 60% of the screen in front of Technocop.
 - **Hold to Crouch** - Hold Down to crouch, release to stand immediately.
 - **Animated Magnum Reload** (default) / **No Magnum Reload** (optional) - Replaces invisible reload delay with animation and sound effect. Optionally set to no reload.
-- **Shoot While Walking** - Full run-and-gun action.
 - **Magnum Ammo Meter** - Repurposes the unused stamina meter to show remaining Magnum ammo.
 - **Dedicated Weapon Buttons & Net Improvements** - Maps **B** directly to Magnum and **C** directly to Net/Snare Gun. Allows firing the Net Gun while crouched. Removes the 2-second post-net reload lockout. Replaces the Net Gun's original muzzle flash + gunshot SFX with its own sound.
-- **Duck Under Thrown Objects** - Ducking now actually dodges thrown objects and gun shots, and thrown projectiles are raised so they sail cleanly over Technocop's head when crouched.
+- **Duck Under Thrown Objects** - Ducking now consistently avoids damage from thrown objects and gun shots. They are now sail cleanly over Technocop's head when crouched.
 - **On-foot Damage Feedback** - Adds slight knockback and invulnerability on non-lethal on-foot hits. Makes it clear you got hit.
-- **Boss Behavior** - Some bosses just stood there and let you kill them (boss 1, for instance). Now they at least show some emotion and self-preservation.
-- **60% Look-Ahead Camera** - Keeps 60% of the screen in front of Technocop.
-- **Unlimited Stamina** - Removes stamina. Did you know that every time you jumped, it used stamina? That's why sometimes you wouldn't jump.
+- **Boss Behavior** - Some bosses just stood there and let you kill them. Now they at least show some emotion about it.
+- **Unlimited Stamina** - Did you know that every time you jumped, it used stamina? That's why sometimes you wouldn't jump.
 - **Driving Arrival & Pull-Over Polish** - Calibrates driving distance to count down to `00.0` instead of `00.4`. Reduces arrival sequence lead-in time, speeds up auto-braking pull-over, and removes weird behavior when crashing during this sequence.
 - **Driving Start Auto-Accelerate** - Auto-accelerates to `30 MPH` at the start of every driving stage.
 - **Improved Hydraulic Wheel Rams** - Enemy cars are now shoved by the Stage 5+ Wheel Rams.
 - **Smashable Road Signs & Motorcycles** - The VMAX can't be stopped (except by trees and cars). Signs cause no damage or speed reduction, motorcycles cause a small amount.
 
 ### Presentation & Menus
-- **Additional Animations & SFX** - Gemini was able to repurpose some of the existing sprites to add new animations (e.g., boss 1 running away before surrendering) and to create new SFX. I really appreciated its can-do attitude when I asked it to do stuff like that.
+- **Mini-Map** - On-foot stages now show a mini-map when paused. Revealed as player moves through the building.
+- **Additional Animations & SFX** - Gemini was able to repurpose some of the existing sprites into  new animations (e.g., boss 1 running away before surrendering), and to create new SFX. I appreciated its can-do attitude when I asked it to do stuff like that.
 - **On-Screen Control Hints** - I'm not going to make you look up the instructions.
 - **Title Screen Options Overlay**
 

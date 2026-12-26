@@ -27,11 +27,12 @@ Patched behavior:
      flying-object array ($FF2700..$FF273F) with a metallic PSG "CLANG-WHIRRR!" SFX and
      zero spinout/damage.
   3. Hooks $02697C (vehicle collision): cars/trucks keep stock collision & Wheel Rams
-     physics, while motorcycles (type 1) are immediately despawned (-2(a0) = 0) and
-     launched spinning up toward the camera with a heavier PSG crunch/spin SFX, applying
-     a light penalty (MOTO_RAM_DAMAGE = 4 HP, ~25% speed/RPM slowdown, updating $FF164C
-     so $026D32 never false-triggers a decel spinout) without blocking or spinning out
-     the VMAX.
+     physics, while motorcycles (type 1) are immediately despawned (-2(a0) = 0), award
+     the standard motorcycle destruction score (+5 -> $FF1712, matching $02A1AE[1] if
+     not already exploding), and launch spinning up toward the camera with a heavier PSG
+     crunch/spin SFX, applying a light penalty (MOTO_RAM_DAMAGE = 4 HP, ~25% speed/RPM
+     slowdown, updating $FF164C so $026D32 never false-triggers a decel spinout) without
+     blocking or spinning out the VMAX.
   4. Hooks $033270 (after $027EC8 road/car draw, before $028CE0 banners/HUD) to update &
      render all active flying signs/motorcycles in front of the VMAX and road.
   5. Hooks $028D58 (driving_mission_init) to clear $FF2700..$FF273F on each driving stage.
@@ -73,9 +74,10 @@ GRAVITY_Y = 0                  # Keeps launched objects soaring cleanly past the
 LAUNCH_VX_BASE = 6             # Brisk outward horizontal drift away from car center
 MAX_LIFE_TICKS = 10            # ~0.67s flight past the camera
 
-# Motorcycle ram penalty (light damage + noticeable slowdown, no spinout)
+# Motorcycle ram penalty & score (light damage + noticeable slowdown, no spinout)
 MOTO_RAM_DAMAGE = 4            # HP lost on ramming a motorcycle (vs 10 for a tree crash)
 MOTO_SPEED_SLOW_SHIFT = 2      # Subtract speed >> 2 (-25% Z-speed and RPM)
+MOTO_RAM_SCORE = 5             # Matches vanilla $02A1AE[1] (5 pts for destroying a motorcycle)
 
 # Custom PSG SFX volume offsets (0 = max, +7 = -14 dB)
 SIGN_SFX_ATTEN_OFFSET = 5
@@ -580,6 +582,13 @@ def apply(rom: RomImage) -> None:
 
         /* Immediately despawn motorcycle from active traffic array (-2(a0) in $FF181A) */
         clr.w   -2(a0)
+
+        /* Award standard motorcycle destruction score (+5 -> $FF1712, matching $02A1AE[1]),
+           skipping if already exploding ($18(a1) > $5A) so cannon+ram never double-scores */
+        cmpi.w  #0x005A, 0x18(a1)
+        bgt.s   .m_score_done
+        addi.w  #{MOTO_RAM_SCORE}, 0x00FF1712.l
+    .m_score_done:
 
         /* Light penalty for ramming a motorcycle:
            1) Damage: -{MOTO_RAM_DAMAGE} HP (clamped >= 1 if $FF0022 != 0 during pull-over) */

@@ -37,4 +37,6 @@ PATCHES: list[tuple[str, bool]] = [
     ("options_menu", True),
     # Boss polish
     ("stage1_boss_behavior", True),
+    # Pause mini-map with fog-of-war
+    ("pause_minimap", True),
 ]

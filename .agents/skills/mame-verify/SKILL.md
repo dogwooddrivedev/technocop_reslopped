@@ -31,6 +31,15 @@ python3 tools/verify.py "Technocop (USA).md"
 4. **Reaches Stage 1 gameplay:** Default scenario presses `P1 Start` on frames `540–555` (after the RazorSoft intro and Technocop title screen).
 5. **Screenshots:** Captures `frame_0500.png` (title screen) and `frame_0960.png` (Stage 1 driving) into `build/verify_snaps/`. Inspect them with `read_file` whenever visual verification matters.
 
+## Full Automated QA Suite (`tools/qa_suite.py`)
+
+For full regression testing across all 22 stages (`1D`–`11F`), all 22 patches, all 12 stock bugfixes, IPS round-trip verification, Stage 1 Boss → Stage 2, Game Over → Starfield → Restart, and Stage 11 Ending (with continuous 68000 exception/SP/freeze/SAT/pickup/PSG/VDP invariant checks — see `docs/QA_PLAN.md`):
+
+```bash
+python3 tools/qa_suite.py
+python3 tools/qa_suite.py --filter tier3   # Run a targeted subset
+```
+
 ## Inspecting RAM & Custom Scenarios
 
 ### Watch RAM Addresses (Snapshots, Value Changes, or Frame Windows)

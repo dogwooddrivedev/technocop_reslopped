@@ -1,5 +1,7 @@
 # Technocop Reslopped
 
+<img width="480" height="336" alt="01_title_screen" src="https://github.com/user-attachments/assets/378d2083-99cd-4ba4-b1e2-5cc3bb5793ed" />
+
 Nobody likes Technocop! I remember seeing the screenshots in magazines and being baffled by the negative reviews. How could a game where you drive a Lambo and blast criminals into piles of gore not be the coolest thing ever?
 
 ~35 years later, I finally got the chance to play it, and it is what it is: A medicore-at-best port of a mediocre-at-best computer game. It had the potential to be fun (if forgettable), but the controls and other design decisions lead to death by a thousand papercuts. It's shallow AND a struggle to play. But maybe with a few tweaks ...
@@ -8,6 +10,7 @@ It turned out to be around 20 tweaks, and I think this is as good as it's gonna 
 
 ## AI Use
 I used Gemini *heavily* in creating this patch. The fun for me was identifying ways the game could be improved, and then figuring out solutions within the existing constraints of gameplay and the ROM. I do not consider this project a labor of love. It was something I would only do if I could direct someone or something else, and Gemini was the perfect tool for the job.
+
 
 **Note:** No copyrighted ROM files are included in this repository. You must supply your own legally obtained copy of `Technocop (USA).md` (`CRC32: 7459AD06`, 512 KB) to build or patch.
 

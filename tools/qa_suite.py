@@ -3,7 +3,7 @@
 tools/qa_suite.py — Automated Multi-Tier QA Suite for Technocop-Reslopped.
 
 Executes docs/QA_PLAN.md Tiers 0–6:
-  - Tier 0: Base ROM CRC32, build/checksum, exact IPS round-trip, & --reload-mode unlimited variant
+  - Tier 0: Base ROM CRC32, full build/checksum, & exact IPS round-trip
   - Tier 1: Continuous 68000 exception trap, SP sanity, freeze detection, SAT/pickup/PSG/VDP invariants
   - Tier 2: Title Screen RE-SLOPPED wordmark & Options Menu full navigation/wrap
   - Tier 3: Full 22-stage sweep (1D..11D driving + 1F..11F on-foot outdoor, building entry & pause mini-map)
@@ -240,59 +240,6 @@ def run_tier0() -> list[TestResult]:
     except Exception as exc:
         results.append(TestResult("t0_3_ips_roundtrip", "tier0", False, round(time.monotonic() - t0, 2), str(exc), [], []))
 
-    # T0.4: --reload-mode unlimited build + boot + shoot verify, then cleanly restore default build
-    t0 = time.monotonic()
-    tmp_unlim_rom = Path("/tmp/Technocop-Reslopped-unlimited-qa.md")
-    res_u = subprocess.run(
-        [sys.executable, str(ROOT / "tools" / "build.py"), "--reload-mode", "unlimited"],
-        capture_output=True,
-        text=True,
-    )
-    ok_u = res_u.returncode == 0
-    if ok_u:
-        shutil.copy2(BUILD_ROM, tmp_unlim_rom)
-        ok_uc, uhdr, ucalc = verify_genesis_checksum(tmp_unlim_rom)
-        # Immediately restore default animated build so parallel workers see the default ROM!
-        res_restore = subprocess.run([sys.executable, str(ROOT / "tools" / "build.py")], capture_output=True, text=True)
-        if res_restore.returncode != 0:
-            ok_u = False
-        if ok_u and ok_uc:
-            r_mame = run_mame_job(
-                "t0_4_unlimited_variant",
-                "tier0",
-                "t0_unlimited_variant",
-                rom_path=tmp_unlim_rom,
-                max_frames=2000,
-            )
-            r_mame.duration_s = round(time.monotonic() - t0, 2)
-            results.append(r_mame)
-        else:
-            results.append(
-                TestResult(
-                    "t0_4_unlimited_variant",
-                    "tier0",
-                    False,
-                    round(time.monotonic() - t0, 2),
-                    f"Unlimited build/checksum/restore failed (uc={ok_uc})",
-                    [],
-                    [],
-                )
-            )
-        if tmp_unlim_rom.exists():
-            tmp_unlim_rom.unlink()
-    else:
-        results.append(
-            TestResult(
-                "t0_4_unlimited_variant",
-                "tier0",
-                False,
-                round(time.monotonic() - t0, 2),
-                f"--reload-mode unlimited build failed: {res_u.stderr.strip()}",
-                [],
-                [],
-            )
-        )
-
     return results
 
 
@@ -365,7 +312,7 @@ def main() -> int:
 
     flt = args.filter.lower()
     if not args.skip_tier0 and (not flt or "tier0" in flt or "t0" in flt):
-        print("=== TIER 0: Build, Checksum, IPS & Variant Integrity ===")
+        print("=== TIER 0: Build, Checksum & IPS Integrity ===")
         for r in run_tier0():
             all_results.append(r)
             status = "PASS" if r.passed else "FAIL"

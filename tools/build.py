@@ -3,9 +3,8 @@
 tools/build.py — Build Technocop-Reslopped ROM and IPS patch from modular patches/.
 
 Usage:
-    python3 tools/build.py                          # Build ROM + IPS into build/
-    python3 tools/build.py --verify                 # Build, then run headless MAME verification
-    python3 tools/build.py --reload-mode unlimited  # Quick-switch Magnum reload mode (animated|unlimited)
+    python3 tools/build.py          # Build ROM + IPS into build/
+    python3 tools/build.py --verify # Build, then run headless MAME verification
 """
 
 from __future__ import annotations
@@ -33,12 +32,6 @@ OUT_MANIFEST = BUILD_DIR / "build_manifest.json"
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build patched Technocop ROM and IPS patch.")
     parser.add_argument("--verify", action="store_true", help="Run tools/verify.py after building")
-    parser.add_argument(
-        "--reload-mode",
-        choices=("animated", "unlimited"),
-        default=None,
-        help="Quickly override Magnum reload mode without editing patches/manifest.py",
-    )
     args = parser.parse_args()
 
     if not BASE_ROM.is_file():
@@ -62,16 +55,6 @@ def main() -> int:
     applied = []
     skipped = []
     for mod_name, enabled in manifest.PATCHES:
-        if args.reload_mode == "unlimited":
-            if mod_name == "no_reload":
-                enabled = True
-            elif mod_name == "animated_reload":
-                enabled = False
-        elif args.reload_mode == "animated":
-            if mod_name == "no_reload":
-                enabled = False
-            elif mod_name == "animated_reload":
-                enabled = True
         if not enabled:
             skipped.append(mod_name)
             continue

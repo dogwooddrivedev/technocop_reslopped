@@ -16,8 +16,8 @@ Patched behavior:
       * 10th shot fired ($FF179C >= 10): hits zero at full left ($DE + 0).
       * During the 10-tick reload animation ($FF179C = 10 -> 1 -> 0): sweeps
         smoothly back from left to full right, landing at $104 as reload finishes.
-  - When `--reload-mode unlimited` (`no_reload`) is used, $FF17A0 stays at 10 and
-    $FF179C stays at 0, so the meter remains cleanly pinned at full right.
+  - When the in-game Options Menu is set to `GUN RELOAD: NONE` (`$FF006A == 1`),
+    $FF17A0 stays at 10 and $FF179C stays at 0, so the meter remains pinned at full right.
 
 Cross-references: docs/MEMORY_MAP.md ($02F91C, $02F0E0, $033570, $FF17A0, $FF179C).
 """
@@ -32,7 +32,7 @@ DESCRIPTION = (
     "Magnum magazine gauge that steps down per shot and refills over the reload animation."
 )
 
-# Tunable constants (fallbacks if animated_reload / no_reload didn't set rom attributes)
+# Tunable constants (fallbacks if animated_reload didn't set rom attributes)
 METER_MAX_PX = 0x26            # 38 px full travel ($DE -> $104)
 DEFAULT_MAG_SIZE = 10          # Vanilla Magnum magazine size
 DEFAULT_RELOAD_ANIM_TICKS = 10 # Matches animated_reload's 10-tick reload animation ($FF179C = 10..1)

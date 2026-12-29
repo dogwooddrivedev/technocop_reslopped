@@ -1388,6 +1388,13 @@ tests.t4_elevator_hint = function()
         return
     end
 
+    -- Snapshot top 896 bytes of live building visual tilemap ($FF68F2..$FF6C71) before entering elevator.
+    -- Regression check: elevator hint MUST NOT clobber $FF68F2 (which garbles upper-floor tiles!).
+    local vmap_before = {}
+    for off = 0, 0x37E, 2 do
+        vmap_before[off] = r16(0xFF68F2 + off)
+    end
+
     -- Walk into the open center of the 2-col elevator doors (col*32 + 44) and press Up to enter!
     local entered_once = false
     local target_px = target_col * 32 + 44
@@ -1419,6 +1426,18 @@ tests.t4_elevator_hint = function()
     wait_frames(8)
     if (r8(0xFF004B) & 4) == 0 or r16(0xFF0032) == 0 then
         fail(string.format("3+ floor elevator hint did not trigger! flags=0x%02X timer=%d", r8(0xFF004B), r16(0xFF0032)))
+        return
+    end
+
+    -- Verify $FF68F2..$FF6C71 visual tilemap was NOT overwritten by the elevator hint!
+    local vmap_diffs = 0
+    for off = 0, 0x37E, 2 do
+        if r16(0xFF68F2 + off) ~= vmap_before[off] then
+            vmap_diffs = vmap_diffs + 1
+        end
+    end
+    if vmap_diffs > 16 then
+        fail(string.format("Live building visual tilemap $FF68F2..$FF6C71 corrupted by elevator hint (%d words changed)!", vmap_diffs))
         return
     end
     snap("elev_3floor_hint")
@@ -1893,21 +1912,6 @@ tests.t6_stage11_ending = function()
     wait_frames(120)
     snap("stage11_ending")
     pass("Stage 11 King Pin resolution -> exit -> Beat Game ending ran cleanly with zero crashes")
-end
-
--- T0.4: Unlimited-reload build variant verification
-tests.t0_unlimited_variant = function()
-    boot_to_title(8)
-    open_options_menu()
-    launch_via_options(0, 0, 1) -- 1F, default options
-    wait_onfoot_ready()
-    local a0 = r16(0xFF17A0)
-    for _ = 1, 14 do
-        tap("P1 B", 4, 6)
-        if r16(0xFF179C) ~= 0 then fail("Unlimited-reload build triggered reload lockout!"); return end
-    end
-    if r16(0xFF17A0) ~= a0 then fail("Unlimited-reload build decremented ammo!"); return end
-    pass("--reload-mode unlimited build verified (14 shots, 0 lockouts)")
 end
 
 -- ===========================================================================

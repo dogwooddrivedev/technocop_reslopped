@@ -33,12 +33,14 @@ python3 tools/verify.py "Technocop (USA).md"
 
 ## Full Automated QA Suite (`tools/qa_suite.py`)
 
-For full regression testing across all 22 stages (`1D`–`11F`), all 22 patches, all 12 stock bugfixes, IPS round-trip verification, Stage 1 Boss → Stage 2, Game Over → Starfield → Restart, and Stage 11 Ending (with continuous 68000 exception/SP/freeze/SAT/pickup/PSG/VDP invariant checks — see `docs/QA_PLAN.md`):
+This project ships a single complete rework ROM (all 22 patches enabled; player choices live in the in-game Options Menu). Always QA the full patched ROM — no need to QA stock ROM or partial patch subsets. For regression testing across all 22 stages (`1D`–`11F`), all runtime Options Menu modes, all gameplay patches, all stock bugfixes, IPS round-trip verification, Stage 1 Boss → Stage 2, Game Over → Starfield → Restart, and Stage 11 Ending (with continuous Tier 1 68000 exception/SP/freeze/SAT/pickup/PSG/VDP invariant checks — see `docs/QA_PLAN.md`):
 
 ```bash
 python3 tools/qa_suite.py
 python3 tools/qa_suite.py --filter tier3   # Run a targeted subset
 ```
+
+**Mandatory rule:** Whenever you fix a bug or add a feature, promote its verification into a permanent assertion in `tools/qa_harness.lua` (covering dirty-RAM handoffs, early/impatient inputs, exact `+0/+1/+2` VDP transition frames, and all-stage parity where applicable).
 
 ## Inspecting RAM & Custom Scenarios
 

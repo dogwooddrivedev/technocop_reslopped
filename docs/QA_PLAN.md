@@ -1,6 +1,6 @@
 # QA Plan — Technocop-Reslopped
 
-This QA plan is tailored specifically to **Technocop (USA)** on the Sega Genesis, the **12 stock ROM bugs** we uncovered and patched, and our **22 modular gameplay/UI improvements**. It is designed to run **99% automatically** in headless MAME (with continuous 68000/VDP invariant monitors) so the user never has to grind through 11 stages repeatedly to hunt for crashes, softlocks, or regressions.
+This QA plan tests the **single complete shipping build** of **Technocop-Reslopped** (`build/Technocop-Reslopped.md` + `build/Technocop-Reslopped.ips`, all 22 patches applied, with all player-selectable choices exposed at runtime via the in-game Options Menu). We intentionally do **not** QA stock ROM or partial patch-subset builds. Everything runs automatically in headless MAME (with continuous 68000/VDP invariant monitors) so the user never has to grind through 11 stages to hunt for crashes, softlocks, or regressions.
 
 ---
 
@@ -24,14 +24,13 @@ In a multi-patch 68000 Genesis ROM hack, real bugs almost never show up on Frame
 
 ---
 
-## Tier 0 — Build, Checksum, IPS & Variant Integrity
+## Tier 0 — Shipping Build, Checksum & IPS Integrity
 
 | ID | Check | Pass Criteria |
 |---|---|---|
 | `T0.1` | Base ROM integrity | `Technocop (USA).md` untouched (`524,288` B, CRC32 `0x7459AD06`). |
-| `T0.2` | Default build & checksum | `build/Technocop-Reslopped.md` (`1,048,576` B) header `$018E` matches 16-bit sum of `$000200..EOF`. |
+| `T0.2` | Full build & checksum | `build/Technocop-Reslopped.md` (`1,048,576` B, all 22 patches) header `$018E` matches 16-bit sum of `$000200..EOF`. |
 | `T0.3` | IPS round-trip verification | Applying `build/Technocop-Reslopped.ips` to vanilla `Technocop (USA).md` yields a **byte-for-byte identical** 1 MB ROM (`CRC32` + full byte match). |
-| `T0.4` | `--reload-mode unlimited` variant | Builds cleanly with valid checksum, boots in MAME, and fires >12 consecutive Magnum shots with `$FF17A0` unchanged and `$FF179C == 0` (then restores default build). |
 
 ---
 
@@ -102,6 +101,16 @@ Attached to every headless MAME test via `tools/qa_harness.lua`:
 | `T6.2` | On-Foot Timer Modes & Pre-Boss Timeout | `Adjusted` ticks 1× (`60` f/s); `Original` ticks 3× (`20` f/s); `Off` freezes; letting timer hit `0:00` indoors before boss sets `$FF1794 == 1`, unlocks exit door, and allows clean escape with no softlock. |
 | `T6.3` | Death → 0 Lives → Game Over → Starfield → Title → New Game | Drain all 5 lives -> verify 0-lives HUD pip state -> Game Over screen -> intro starfield (`$034420`) wipes `$FF0010..$FF060F` while VBlank is live -> `$FF2640` PSG pointer stays safe -> Title Screen + `"RE-SLOPPED"` re-appears cleanly -> Start opens Options Menu -> launch new Stage 1 cleanly! |
 | `T6.4` | Stage 11 (`11F`) King Pin & Ending Transition | Reach/resolve Stage 11 boss -> `$FF17A6 == 1` -> exit & verify Beat Game / Ending screen runs cleanly and returns to title without crash or hang. |
+
+---
+
+## Regression & Edge-Case Rules (Mandatory for New Tests)
+
+Every new feature or bug fix on the shipping ROM MUST promote its verification into `tools/qa_harness.lua` and check the four hazard classes that most often cause subtle ROM-hack bugs:
+1. **Dirty-RAM mode handoffs:** Verify transitions (`On-Foot -> Driving`, `Driving -> On-Foot`, `Building Enter <-> Exit`, `Game Over -> Starfield -> Restart`) with realistic non-zero pool/scratch bytes (e.g., `$FF26F4..$FF2793` pickup data leaking into `$FF2700` on Stage 2+ Driving Tick 1).
+2. **Early / impatient inputs:** Test inputs before animations settle (e.g., pressing Start `+2f` after title fade-in before `RE-SLOPPED` finishes flashing; releasing Down immediately after a crouched shot; rapid B↔C taps).
+3. **Frame-exact `+0/+1/+2` VDP/SAT transitions:** Inspect VDP Reg 18, HScroll, and live VRAM SAT `$D000` on the exact transition frames (not 12 frames later) across both `$FF009C` double-buffer parities.
+4. **All-stage & runtime-option parity:** Assert progression counters (`$FF17A2`/`$FF17A4`), facing/camera state, and all in-game Options Menu choices (`TIME LIMITS`: Adjusted/Original/Off; `GUN RELOAD`: Automatic/None; `LEVEL`: `1D..11F`).
 
 ---
 

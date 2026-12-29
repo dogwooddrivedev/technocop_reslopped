@@ -15,10 +15,12 @@ Displays two contextual 48-tile sprite-font hints during on-foot gameplay:
        on elevators with 3+ floors (2-floor elevators have no intermediate stop).
 
 How it works:
-  - Reuses the exact same 48-tile hardware sprite font (`$07F806` via `$028BE0`,
-    where `'q'`/`0x71` is `'/'`), RAM tile scratch buffer (`$FF68F2`), VRAM slot
-    (`$F120..$F71F`, tiles `$789..$7B8`, completely unused on-foot), and 15 FPS
-    countdown timer (`$FF0032`) used by the driving sky overlay.
+  - Reuses the exact same 48-tile hardware sprite font (`$07F806`, where
+    `'q'`/`0x71` is `'/'`), VRAM slot (`$F120..$F71F`, tiles `$789..$7B8`,
+    completely unused on-foot), and 15 FPS countdown timer (`$FF0032`) used by
+    the driving sky overlay — streaming glyph longwords directly from `$07F806`
+    to VDP `$C00000` with **zero RAM scratch buffer** (avoiding `$FF68F2`,
+    which holds the live decompressed on-foot visual tilemap `$FF68F2..$FF8B51`).
   - On-foot Palette 0 has `$000` (black outline) at index 11 and `$EEE` (white fill)
     at index 15, so tile attribute `$8789` (priority 1, palette 0, tile `$789`)
     renders crisp white-with-black-outline text above Technocop's head.
@@ -64,7 +66,41 @@ def apply(rom: RomImage) -> None:
     assert len(HINT_LINE_3) == 20
     assert len(ELEV_HINT_LINE) == 28
 
-    # 1. Render & DMA 48 tiles to VRAM $F120 and start 3.00s timer on Stage 1 entry ($033412)
+    # 0. Shared direct-to-VDP sprite-font uploader (a6 = NUL-terminated string -> VRAM $F120).
+    #    Streams 4bpp glyph longwords directly from $07F806 to VDP $C00000 with zero RAM
+    #    scratch buffer so we NEVER clobber $FF68F2 (live on-foot visual tilemap!).
+    upload_hint_vram = rom.alloc_asm("""
+        lea.l   0x00C00004.l, a5
+        lea.l   0x00C00000.l, a0
+        move.w  #0x8F02, (a5)
+        move.l  #0x71200003, (a5)       /* VRAM write @ $F120 */
+    .ch_loop:
+        moveq   #0, d0
+        move.b  (a6)+, d0
+        beq.s   .ch_done
+        cmpi.b  #0x20, d0
+        beq.s   .ch_space
+        subi.b  #0x41, d0
+        lsl.w   #5, d0
+        lea.l   0x0007F806.l, a1
+        adda.w  d0, a1
+        moveq   #7, d1
+    .copy_tile:
+        move.l  (a1)+, (a0)
+        dbra    d1, .copy_tile
+        bra.s   .ch_loop
+    .ch_space:
+        moveq   #0, d0
+        moveq   #7, d1
+    .zero_tile:
+        move.l  d0, (a0)                /* pure write (no 68000 clr.l dummy read!) */
+        dbra    d1, .zero_tile
+        bra.s   .ch_loop
+    .ch_done:
+        rts
+    """)
+
+    # 1. Render 48 tiles directly to VRAM $F120 and start 3.00s timer on Stage 1 entry ($033412)
     stage_guard_asm = (
         f"""
         cmpi.w  #{HINT_STAGE_ONLY}, 0x00FF1734.l
@@ -76,16 +112,11 @@ def apply(rom: RomImage) -> None:
     cave_onfoot_init = rom.alloc_asm(f"""
         clr.w   0x00FF0032.l
         bclr    #3, 0x{HINT_FLAGS_RAM:08X}.l{stage_guard_asm}
-        movem.l d0-d7/a0-a6, -(a7)
+        movem.l d0-d1/a0-a1/a5-a6, -(a7)
         lea.l   .hint_str(pc), a6
-        lea.l   0x00FF68F2.l, a0
-        jsr     0x00028BE0.l
-        move.w  #0xF120, d0
-        lea.l   0x00FF68F2.l, a0
-        move.w  #0x0300, d1
-        jsr     0x0000064C.l
+        jsr     0x{upload_hint_vram:08X}.l
         move.w  #{HINT_DURATION_TICKS}, 0x00FF0032.l
-        movem.l (a7)+, d0-d7/a0-a6
+        movem.l (a7)+, d0-d1/a0-a1/a5-a6
     .skip_hint:
         jmp     0x0002AF00.l
 
@@ -127,16 +158,11 @@ def apply(rom: RomImage) -> None:
         /* Found an intermediate floor (3+ floor elevator)! Show hint once. */
         bset    #2, 0x{HINT_FLAGS_RAM:08X}.l
         bset    #3, 0x{HINT_FLAGS_RAM:08X}.l
-        movem.l d0-d7/a0-a6, -(a7)
+        movem.l d0-d1/a0-a1/a5-a6, -(a7)
         lea.l   .elev_str(pc), a6
-        lea.l   0x00FF68F2.l, a0
-        jsr     0x00028BE0.l
-        move.w  #0xF120, d0
-        lea.l   0x00FF68F2.l, a0
-        move.w  #0x01C0, d1
-        jsr     0x0000064C.l
+        jsr     0x{upload_hint_vram:08X}.l
         move.w  #{ELEV_HINT_DURATION_TICKS}, 0x00FF0032.l
-        movem.l (a7)+, d0-d7/a0-a6
+        movem.l (a7)+, d0-d1/a0-a1/a5-a6
 
     .no_mid:
         movem.l (a7)+, d0/d6/a5-a6

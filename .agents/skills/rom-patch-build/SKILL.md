@@ -69,8 +69,6 @@ Run build + headless MAME verification in one command:
 
 ```bash
 python3 tools/build.py --verify
-# Optional quick-switch without editing patches/manifest.py:
-python3 tools/build.py --reload-mode unlimited --verify
 ```
 
 Outputs generated in `build/`:
@@ -79,9 +77,8 @@ Outputs generated in `build/`:
 - `build/build_manifest.json` — Applied patches, CRC32, checksum, free space used
 - `build/verify_snaps/` — Headless MAME screenshots
 
-## Post-Patch Requirements
-Before finishing a patch task, you MUST:
-1. Confirm `python3 tools/build.py --verify` passes with exit code 0 (and run a targeted `--watch` / `--scenario` check proving the patch's intended behavior in RAM or screenshots).
-2. Document all newly discovered ROM routines and RAM addresses in `docs/MEMORY_MAP.md`.
-3. Update `README.md` (**Current Patches**) whenever a patch is added, removed, or materially changed.
-4. Update `docs/DESIGN.md` (check off items / log tuning decisions) and `STATUS.md` (current build, completed work, **Next Up**).
+## Post-Patch Requirements (Full Patched ROM Only)
+We ship one complete rework ROM (all patches enabled; user choices live in the in-game Options Menu). Do not spend effort QA'ing partial patch subsets. Before finishing a patch or bugfix task, you MUST:
+1. Confirm `python3 tools/build.py --verify` passes with exit code 0 AND run `python3 tools/qa_suite.py --filter <affected>` (or full `python3 tools/qa_suite.py` for critical fixes, shared-hook changes, new features, or user handoffs).
+2. Add a permanent feature or regression assertion in `tools/qa_harness.lua` (never leave reproducers only in `/tmp/`).
+3. Update `docs/BUGS.md` (check off fixed items), `docs/MEMORY_MAP.md` (new ROM/RAM discoveries), `README.md` (if user-visible behavior changed), `docs/DESIGN.md` (decisions & tunables), and `STATUS.md` (concise current build & **Next Up**).

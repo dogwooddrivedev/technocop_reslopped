@@ -52,7 +52,13 @@ while (pos := rom.find(needle, idx)) != -1:
 A zero-hit direct 32-bit scan is **NOT** sufficient proof that a RAM address is unused! Always also check:
 1. **Intro starfield (`$034420`):** Clears and overwrites **`$FF0010..$FF060F`** (`64 × 24B` stars). Note that on Game Over (`$025788 -> $032E3E`), `sr = $2000` (VBlank) remains enabled during the starfield! Keep VBlank-read scratch RAM outside `$FF0010..$FF060F` (e.g., scalar gap `$FF2640..$FF264B`) and clear/mute on `$032E3E`.
 2. **Soft Reset (`$00020E`):** Skips the 64 KB RAM clear (`$00025C`). Always clear patch scratch RAM explicitly on stage init (e.g. `$028D4C` driving, `$02AA10`/`$033412` on-foot).
-3. **Indirect / base-indexed tables:** Check nearby pointers (e.g., SAT buffers `$FF009E..$FF059D`, VRAM cache `$FF059E..`, `$FF0DD2..`, projectile pools `$FF2654..`/`$FF2870..`/`$FF290C..`, pickup table `$FF2BAC..`, PCM mixer `$FF2C9C..`).
+3. **Indirect / base-indexed & mode-shared buffers:** Check nearby pointers and cross-mode lifecycles before reusing RAM:
+   - SAT buffers `$FF009E..$FF059D`, VRAM cache `$FF059E..`, `$FF0DD2..`
+   - On-foot pickup pool **`$FF26F4..$FF2793`** (overlaps driving `$FF2700..$FF273F` — must clear in `driving_init` `$0255C4` before `driving_main_loop`!)
+   - Projectile pools `$FF2654..`/`$FF2870..`/`$FF290C..`, collected pickup log `$FF2BAC..`, PCM mixer `$FF2C9C..`
+   - Plane A/B nametable shadows **`$FF2E5A..$FF4059`** (DMA'd every on-foot tick — only scratch on title/init!)
+   - Live on-foot visual tilemap **`$FF68F2..$FF8B51`** (vanilla driving `$028DDE` reuses it as scratch, so **NEVER** write to `$FF68F2` during on-foot gameplay!)
+4. **VRAM double-buffer hazard on-foot:** `$030310` DMAs rebuilt gameplay sprite tiles into `$4AA0` (`$FF009C == 0`) or **`$8540..$BFE0`** (`$FF009C == $FFFF`, `$FF0098 + $FF0088`) **during active display** before `$03032E` waits for VBlank — overlapping pause mini-map canvas `$7000..$ADBF`!
 
 ## 4. Hook Safety Checklist (Before Writing a Patch)
 

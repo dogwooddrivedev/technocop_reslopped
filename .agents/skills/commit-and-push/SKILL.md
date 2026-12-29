@@ -23,7 +23,7 @@ Confirm:
 
 ## 2. Verify safety, docs, and anonymity
 
-- If this work session changed patches, tools, or ROM knowledge, ensure `STATUS.md`, `docs/MEMORY_MAP.md`, `docs/DESIGN.md`, and `README.md` are updated and `build/Technocop-Reslopped.ips` is freshly built (`python3 tools/build.py --verify`).
+- If this work session changed patches, tools, or ROM knowledge, ensure `STATUS.md`, `docs/BUGS.md`, `docs/MEMORY_MAP.md`, `docs/DESIGN.md`, and `README.md` are updated and `build/Technocop-Reslopped.ips` is freshly built and verified (`python3 tools/build.py --verify` + required `python3 tools/qa_suite.py` checks).
 - Stage **only** the files belonging to the changes being committed. Never blindly run `git add -A` or `git add .`.
 - Double-check that **no** copyrighted ROMs (`Technocop (USA).md`, `build/*.md`), `build/verify_snaps/`, `build/build_manifest.json`, or interactive MAME runtime files (`cfg/`, `nvram/`, `snap/`, `sta/`) are staged.
 - **Mandatory Anonymity Check:** Scan tracked files for any personal identifiers, non-`dogwooddrivedev` GitHub URLs, or local absolute paths:

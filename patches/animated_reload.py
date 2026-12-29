@@ -25,9 +25,8 @@ Patched behavior:
   - Plays a custom 60 Hz SN76489 PSG `"CHK-CHIK!"` sound via `tools/psg_sfx.py`
     (`USE_CUSTOM_PSG_SFX = True`), or 2 fallback Z80 SFX cues (`RELOAD_SFX_INSERT`,
     `RELOAD_SFX_RACK`) via `$02A960` when `USE_CUSTOM_PSG_SFX = False`.
-  - Mutually exclusive with `no_reload.py` — switch instantly to unlimited shooting
-    via `python3 tools/build.py --reload-mode unlimited` or by flipping the two
-    booleans in `patches/manifest.py`.
+  - Respects the title-screen Options Menu `GUN RELOAD: AUTOMATIC | NONE`
+    setting (`$FF006A`: `0` = animated reload, `1` = unlimited shooting with no reload).
 
 Cross-references: docs/MEMORY_MAP.md ($00036A, $02F0E0, $033570, $033686, $0336A0,
 $FF179C, $FF17A0, $FF251A, $FF253C, $FF2542, $FF254C, $FF2640).
@@ -201,13 +200,6 @@ def apply(rom: RomImage) -> None:
         raise ValueError(f"MAGNUM_MAG_SIZE must be 1..65535, got {MAGNUM_MAG_SIZE}")
     if RELOAD_ANIM_TICKS != 10:
         raise ValueError(f"RELOAD_ANIM_TICKS must be 10 to match reload tables, got {RELOAD_ANIM_TICKS}")
-
-    # Guard against accidentally enabling both no_reload and animated_reload
-    if bytes(rom.data[0x02F0E0:0x02F0E6]) != bytes.fromhex("537900FF17A0"):
-        raise ValueError(
-            "animated_reload and no_reload are mutually exclusive — "
-            "set ('no_reload', False) in patches/manifest.py to use animated_reload."
-        )
 
     # Check if shoot_while_walking's composite renderer is installed at $0336A0
     has_walk_composite = bytes(rom.data[0x0336A0:0x0336A6]) != bytes.fromhex("4EB900030DDA")

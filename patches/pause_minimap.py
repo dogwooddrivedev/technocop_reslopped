@@ -85,6 +85,7 @@ RAM_VIS_ROWS = 0x00FF1E46       # word: rendered tile rows (n_trows * 2 if tall 
 RAM_PLAYER_COL = 0x00FF1E48     # word: Technocop map col (0..79)
 RAM_PLAYER_SY = 0x00FF1E4A      # word: Technocop marker SAT Y
 RAM_HUD_LINK = 0x00FF1E4C       # word: SAT[0] size/link word (0x0001 if Wrist HUD sprites kept, else 0x0000)
+RAM_HUD_COUNT = 0x00FF1E4E      # word: count of preserved Wrist HUD SAT entries in RAM_HUD_SAT_BUF
 RAM_HUD_SAT_BUF = 0x00FF1E50    # 32 x 8 = 256 bytes ($FF1E50..$FF1F4F): preserved Wrist HUD SAT entries
 HUD_SAT_MAX_KEEP = 32           # Cap kept Wrist HUD sprites (normal on-foot HUD uses ~5)
 HUD_SAT_MIN_Y = 248             # SAT Y >= 248 (screen Y >= 120 = Wrist HUD rows 15..27)
@@ -480,9 +481,9 @@ def apply(rom: RomImage) -> None:
     vdp_canvas_cmd = _vdp_vram_write_cmd(VRAM_CANVAS_BASE)
     vdp_win_read_cmd = _vdp_vram_read_cmd(VRAM_WINDOW_BASE)
     vdp_win_write_cmd = _vdp_vram_write_cmd(VRAM_WINDOW_BASE)
+    vdp_win_row0_c2_cmd = _vdp_vram_write_cmd(VRAM_WINDOW_BASE + 4)
     vdp_sat_write_cmd = _vdp_vram_write_cmd(VRAM_SAT_BASE)
     vdp_sat1_write_cmd = _vdp_vram_write_cmd(VRAM_SAT_BASE + 8)
-    vdp_win_row14_cmd = _vdp_vram_write_cmd(VRAM_WINDOW_BASE + 14 * 128)
 
     pause_cave = rom.alloc_asm(f"""
     pause_minimap_entry:
@@ -491,17 +492,92 @@ def apply(rom: RomImage) -> None:
         /* Dismiss any active on-foot hint overlay so its VRAM isn't stale */
         clr.w   0x00FF0032.l
 
-        /* Save 4-byte HScroll at VRAM $F000..$F003 */
+        /* Save 4-byte HScroll at VRAM $F000..$F003 (read-only; do NOT overwrite yet!) */
+        move.w  #0x8F02, 0x00C00004.l
         move.l  #0x{vdp_win_read_cmd:08X}, 0x00C00004.l
         move.l  0x00C00000.l, 0x{RAM_SAVED_HSCROLL:08X}.l
 
-        /* Upload 2 static Palette 3 tiles (solid black + pink diamond) to VRAM $B000 */
-        lea     0x{static_tiles_addr:08X}.l, a0
-        move.l  #0x{vdp_hud_cmd:08X}, d0
-        move.w  #0x{static_longs_m1:04X}, d1
-        jsr     0x00000638.l            /* vdp_copy_longs */
+        /* Stage 1 (pre-VBlank, 100% invisible while Reg 18=$8F):
+         * Fill Window Plane rows 0..14 with solid black ($A580), SKIPPING $F000..$F003
+         * so live Plane A/B HScroll never jumps before Reg 18 switches to $80!
+         */
+        lea     0x00C00000.l, a5
+        lea     0x00C00004.l, a6
+        move.w  #0x{nt_black:04X}, d4
+        move.l  #0x{vdp_win_row0_c2_cmd:08X}, (a6)
+        moveq   #37, d1                 /* row 0, cols 2..39 */
+    .clr_row0_tail:
+        move.w  d4, (a5)
+        dbra    d1, .clr_row0_tail
 
-        /* Always compute & reveal Technocop's current position before drawing */
+        moveq   #1, d2                  /* rows 1..14, cols 0..39 -> all solid black */
+    .clr_win_row:
+        move.w  d2, d0
+        lsl.w   #7, d0
+        or.w    #0x7000, d0
+        swap    d0
+        move.w  #0x0003, d0
+        move.l  d0, (a6)
+        moveq   #39, d1
+    .clr_win_col:
+        move.w  d4, (a5)
+        dbra    d1, .clr_win_col
+        addq.w  #1, d2
+        cmp.w   #15, d2
+        blt.s   .clr_win_row
+
+        /* Stage preserved Wrist HUD hardware sprites (Y >= 248, tile >= $600)
+         * from $FF031E (sat_buffer_b) into RAM_HUD_SAT_BUF (pure RAM, zero VDP writes).
+         */
+        lea     0x00FF031E.l, a2        /* sat_buffer_b base */
+        lea     0x{RAM_HUD_SAT_BUF:08X}.l, a1
+        moveq   #0, d0                  /* cur SAT index */
+        moveq   #0, d3                  /* kept HUD sprite count */
+        moveq   #79, d4                 /* loop safety cap (80 SAT entries max) */
+    .hud_scan_loop:
+        move.w  d0, d1
+        lsl.w   #3, d1
+        lea     (a2, d1.w), a0          /* a0 = &sat_buffer_b[cur] */
+        move.w  (a0), d1
+        andi.w  #0x03FF, d1
+        cmpi.w  #{HUD_SAT_MIN_Y}, d1
+        blt.s   .hud_scan_next
+        move.w  4(a0), d2
+        andi.w  #0x07FF, d2
+        cmpi.w  #{HUD_SAT_MIN_TILE}, d2
+        blt.s   .hud_scan_next
+        /* Copy 8-byte HUD sprite and chain link to next SAT slot (count + 2) */
+        move.w  (a0), (a1)+
+        move.w  2(a0), d1
+        andi.w  #0x0F00, d1
+        move.w  d3, d2
+        addq.w  #2, d2
+        or.w    d2, d1
+        move.w  d1, (a1)+
+        move.l  4(a0), (a1)+
+        addq.w  #1, d3
+        cmpi.w  #{HUD_SAT_MAX_KEEP}, d3
+        bge.s   .hud_scan_done
+    .hud_scan_next:
+        moveq   #0, d0
+        move.b  3(a0), d0               /* next link index (0..79) */
+        andi.w  #0x007F, d0
+        beq.s   .hud_scan_done
+        cmpi.w  #80, d0
+        bge.s   .hud_scan_done
+        dbra    d4, .hud_scan_loop
+    .hud_scan_done:
+        move.w  d3, 0x{RAM_HUD_COUNT:08X}.l
+        tst.w   d3
+        beq.s   .no_hud_sprites
+        clr.b   -5(a1)                  /* terminate last kept HUD sprite with link = 0 */
+        move.w  #0x0001, 0x{RAM_HUD_LINK:08X}.l
+        bra.s   .hud_staged
+    .no_hud_sprites:
+        clr.w   0x{RAM_HUD_LINK:08X}.l
+    .hud_staged:
+
+        /* Always compute & reveal Technocop's current position before scanning */
         jsr     0x{calc_player_pos_addr:08X}.l
         move.w  d0, 0x{RAM_PLAYER_COL:08X}.l
         move.w  d1, d7                  /* d7 = player_tr (0..12) */
@@ -509,45 +585,6 @@ def apply(rom: RomImage) -> None:
         beq.s   .skip_reveal_in
         jsr     0x{fog_reveal_addr:08X}.l
     .skip_reveal_in:
-
-        /* Fill Window Plane rows 0 and 14 with solid black (no title, no legend, no border) */
-        lea     0x00C00000.l, a5
-        lea     0x00C00004.l, a6
-        move.w  #0x{nt_black:04X}, d4
-        move.l  #0x{vdp_win_write_cmd:08X}, (a6)
-        moveq   #39, d1
-    .clr_row0:
-        move.w  d4, (a5)
-        dbra    d1, .clr_row0
-        move.l  #0x{vdp_win_row14_cmd:08X}, (a6)
-        moveq   #39, d1
-    .clr_row14:
-        move.w  d4, (a5)
-        dbra    d1, .clr_row14
-
-        /* Populate Window Plane rows 1..13 nametable with sequential Palette 3 canvas tiles:
-         * row r (1..13): col 0 = black, cols 1..38 = $E380 + (r-1)*38 + c, col 39 = black
-         */
-        move.w  #0x{nt_canvas_base:04X}, d3
-        moveq   #0, d2                  /* map_row 0..12 */
-    .init_nt_row:
-        move.w  d2, d0
-        addq.w  #1, d0
-        lsl.w   #7, d0
-        or.w    #0x7000, d0
-        swap    d0
-        move.w  #0x0003, d0
-        move.l  d0, (a6)
-        move.w  d4, (a5)
-        moveq   #37, d1
-    .init_nt_col:
-        move.w  d3, (a5)
-        addq.w  #1, d3
-        dbra    d1, .init_nt_col
-        move.w  d4, (a5)
-        addq.w  #1, d2
-        cmp.w   #13, d2
-        blt.s   .init_nt_row
 
         /* Clear 13x80 architectural bitmask grid at RAM_SCAN_GRID (1040B = 260 longs) */
         lea     0x{RAM_SCAN_GRID:08X}.l, a0
@@ -838,9 +875,59 @@ def apply(rom: RomImage) -> None:
         move.w  #180, 0x{RAM_PLAYER_SY:08X}.l   /* 128 + (1 + 5)*8 + 4 = 180 */
         moveq   #0, d3                  /* d3 = 0 (always show full outdoor street strip) */
 
-    /* ===================== STREAM 38x13 CANVAS TO $7000 ===================== */
+    /* ===================== ATOMIC BLACK COVER -> STREAM CANVAS ===================== */
     .stream_canvas:
-        /* Set VDP VRAM write pointer to $7000; stream 494 tiles sequentially! */
+        /* Wait for VBlank #1 so switching to solid black cover, hiding gameplay
+         * sprites, uploading $B000 static tiles, loading Pal 1, and overwriting
+         * $F000..$F003 all happen atomically with ZERO HScroll jump or sprite glitch!
+         */
+        move.w  0x00FF0000.l, d0
+    .wait_vb_cover:
+        cmp.w   0x00FF0000.l, d0
+        beq.s   .wait_vb_cover
+
+        /* Hide gameplay sprites immediately via SAT[0] while keeping Wrist HUD linked */
+        move.w  #0x8F02, 0x00C00004.l
+        move.l  #0x{vdp_sat_write_cmd:08X}, 0x00C00004.l
+        move.w  #0x0000, 0x00C00000.l
+        move.w  0x{RAM_HUD_LINK:08X}.l, 0x00C00000.l
+        move.w  #0x0000, 0x00C00000.l
+        move.w  #0x0001, 0x00C00000.l
+
+        /* Upload staged Wrist HUD sprites to SAT[1..] ($D008+) */
+        move.w  0x{RAM_HUD_COUNT:08X}.l, d0
+        beq.s   .skip_hud_upload
+        move.l  #0x{vdp_sat1_write_cmd:08X}, 0x00C00004.l
+        lea     0x{RAM_HUD_SAT_BUF:08X}.l, a0
+        add.w   d0, d0                  /* count * 2 longwords */
+        subq.w  #1, d0
+    .hud_upload_loop:
+        move.l  (a0)+, 0x00C00000.l
+        dbra    d0, .hud_upload_loop
+    .skip_hud_upload:
+
+        /* Upload 2 static tiles (solid black $580 + pink diamond $581) to VRAM $B000 */
+        lea     0x{static_tiles_addr:08X}.l, a0
+        move.l  #0x{vdp_hud_cmd:08X}, d0
+        move.w  #0x{static_longs_m1:04X}, d1
+        jsr     0x00000638.l            /* vdp_copy_longs */
+
+        /* Load neon blueprint colors into CRAM Palette 1 ($20..$2F; idx 1 = $000 black) */
+        move.w  #0x8F02, 0x00C00004.l
+        move.l  #0xC0200000, 0x00C00004.l
+        lea     0x{pal1_addr:08X}.l, a0
+        moveq   #7, d0
+    .load_pal1:
+        move.w  (a0)+, 0x00C00000.l
+        dbra    d0, .load_pal1
+
+        /* Now safe to set Window row 0 cols 0..1 ($F000..$F003) to solid black & show Window! */
+        move.l  #0x{vdp_win_write_cmd:08X}, 0x00C00004.l
+        move.w  #0x{nt_black:04X}, 0x00C00000.l
+        move.w  #0x{nt_black:04X}, 0x00C00000.l
+        move.w  #0x9280, 0x00C00004.l   /* VDP Reg 18 = $80 (rows 0..14 now solid black!) */
+
+        /* Set VDP VRAM write pointer to $7000; stream 494 tiles invisibly while screen is black! */
         lea     0x00C00000.l, a5
         move.l  #0x{vdp_canvas_cmd:08X}, 0x00C00004.l
 
@@ -905,69 +992,9 @@ def apply(rom: RomImage) -> None:
         cmp.w   #13, d4
         blt.w   .canv_row_loop
 
-    /* ===================== PAUSE LOOP & BLINK ===================== */
+    /* ===================== ATOMIC REVEAL & PAUSE LOOP ===================== */
     .enter_pause_loop:
-        /* Preserve Wrist HUD hardware sprites (portrait, timer, GUN/NET, ammo pip)
-         * from $FF031E (sat_buffer_b) into SAT[1..] ($D008+):
-         * keep only entries with SAT Y >= 248 (scrY >= 120) AND tile >= $600
-         * (VRAM >= $C000, strictly outside $7000..$BFFF map VRAM & Pal 0 only).
-         */
-        lea     0x00FF031E.l, a2        /* sat_buffer_b base */
-        lea     0x{RAM_HUD_SAT_BUF:08X}.l, a1
-        moveq   #0, d0                  /* cur SAT index */
-        moveq   #0, d3                  /* kept HUD sprite count */
-        moveq   #79, d4                 /* loop safety cap (80 SAT entries max) */
-    .hud_scan_loop:
-        move.w  d0, d1
-        lsl.w   #3, d1
-        lea     (a2, d1.w), a0          /* a0 = &sat_buffer_b[cur] */
-        move.w  (a0), d1
-        andi.w  #0x03FF, d1
-        cmpi.w  #{HUD_SAT_MIN_Y}, d1
-        blt.s   .hud_scan_next
-        move.w  4(a0), d2
-        andi.w  #0x07FF, d2
-        cmpi.w  #{HUD_SAT_MIN_TILE}, d2
-        blt.s   .hud_scan_next
-        /* Copy 8-byte HUD sprite and chain link to next SAT slot (count + 2) */
-        move.w  (a0), (a1)+
-        move.w  2(a0), d1
-        andi.w  #0x0F00, d1
-        move.w  d3, d2
-        addq.w  #2, d2
-        or.w    d2, d1
-        move.w  d1, (a1)+
-        move.l  4(a0), (a1)+
-        addq.w  #1, d3
-        cmpi.w  #{HUD_SAT_MAX_KEEP}, d3
-        bge.s   .hud_scan_done
-    .hud_scan_next:
-        moveq   #0, d0
-        move.b  3(a0), d0               /* next link index (0..79) */
-        andi.w  #0x007F, d0
-        beq.s   .hud_scan_done
-        cmpi.w  #80, d0
-        bge.s   .hud_scan_done
-        dbra    d4, .hud_scan_loop
-    .hud_scan_done:
-        tst.w   d3
-        beq.s   .no_hud_sprites
-        /* Terminate last kept HUD sprite with link = 0, then upload to VRAM $D008 */
-        clr.b   -5(a1)
-        move.w  #0x0001, 0x{RAM_HUD_LINK:08X}.l
-        move.w  #0x8F02, 0x00C00004.l
-        move.l  #0x{vdp_sat1_write_cmd:08X}, 0x00C00004.l
-        lea     0x{RAM_HUD_SAT_BUF:08X}.l, a0
-        add.w   d3, d3                  /* d3 = count * 2 longwords */
-        subq.w  #1, d3
-    .hud_upload_loop:
-        move.l  (a0)+, 0x00C00000.l
-        dbra    d3, .hud_upload_loop
-        bra.s   .hud_sat_ready
-    .no_hud_sprites:
-        clr.w   0x{RAM_HUD_LINK:08X}.l
-    .hud_sat_ready:
-
+        /* Compute player marker SAT (d6=X, d7=Y) before VBlank #2 */
         move.w  0x{RAM_PLAYER_COL:08X}.l, d6
         move.w  0x{RAM_PLAYER_SY:08X}.l, d7
         cmp.w   #2, d6
@@ -982,25 +1009,50 @@ def apply(rom: RomImage) -> None:
         lsl.w   #2, d6
         add.w   #134, d6                /* d6 = SAT X */
 
-        /* Load neon blueprint colors into CRAM Palette 1 ($20..$2F; HUD=Pal 0, portrait=Pal 3) */
-        move.w  #0x8F02, 0x00C00004.l
-        move.l  #0xC0200000, 0x00C00004.l
-        lea     0x{pal1_addr:08X}.l, a0
-        moveq   #7, d0
-    .load_pal1:
-        move.w  (a0)+, 0x00C00000.l
-        dbra    d0, .load_pal1
+        /* Wait for VBlank #2 to point Window rows 1..13 at the finished canvas ($A380..$A56D)
+         * and draw the pink diamond marker atomically in a single VBlank (< 9,000 cycles).
+         */
+        move.w  0x00FF0000.l, d0
+    .wait_vb_reveal:
+        cmp.w   0x00FF0000.l, d0
+        beq.s   .wait_vb_reveal
 
-        /* Show Window Plane across full screen (rows 0..27): VDP Reg 18 = $80 */
-        move.w  #0x9280, 0x00C00004.l
+        lea     0x00C00000.l, a5
+        lea     0x00C00004.l, a6
+        move.w  #0x{nt_canvas_base:04X}, d3
+        moveq   #0, d2                  /* map_row 0..12 */
+    .reveal_nt_row:
+        move.w  d2, d0
+        addq.w  #1, d0
+        lsl.w   #7, d0
+        or.w    #0x7002, d0             /* col 1 of row (d2 + 1) */
+        swap    d0
+        move.w  #0x0003, d0
+        move.l  d0, (a6)
+        moveq   #18, d1                 /* 19 pairs = 38 cols (unrolled 2x for fast VBlank) */
+    .reveal_nt_col:
+        move.w  d3, (a5)
+        addq.w  #1, d3
+        move.w  d3, (a5)
+        addq.w  #1, d3
+        dbra    d1, .reveal_nt_col
+        addq.w  #1, d2
+        cmp.w   #13, d2
+        blt.s   .reveal_nt_row
+
+        /* Draw pink diamond marker immediately inside VBlank #2 */
+        move.l  #0x{vdp_sat_write_cmd:08X}, (a6)
+        move.w  d7, (a5)                /* Y */
+        move.w  0x{RAM_HUD_LINK:08X}.l, (a5)
+        move.w  #0x{nt_marker:04X}, (a5)
+        move.w  d6, (a5)                /* X */
 
         /* Init stock pause cheat-code state ($03341E) */
     .cheat_reset:
         lea     0x0003341E.l, a0
         move.w  (a0)+, 0x00FF000E.l
         move.l  a0, 0x00FF0008.l
-        move.w  0x00FF0000.l, d5
-        subq.w  #1, d5                  /* force immediate SAT[0] draw */
+        move.w  0x00FF0000.l, d5        /* already drew SAT[0] for this VBlank */
 
     .pause_poll:
         /* Update blinking Technocop diamond sprite (SAT[0]) once per VBlank,

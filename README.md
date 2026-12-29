@@ -53,9 +53,10 @@ I asked Gemini to find any stock bugs. Assuming these are all legit, it's pretty
   8. Enemy attack-type-2 missing crouch-shoot check (`$02D022`).
   9. 0-lives HUD pip typo (`$02F850`).
   10. Pickup array overflow into VBlank PCM audio state (`$02E020`).
-- **Driving Stock Bugfixes** - Fixes 2 verified bugs in the stock ROM:
+- **Driving Stock Bugfixes** - Fixes 3 verified bugs in the stock ROM:
   1. 16-bit `cmp.w`/`neg.w` on 32-bit speed delta (`$02665A`/`$0266A6`), eliminating 1-frame speed snapping during hard braking/collisions.
   2. Hydraulic Wheel Rams lateral mass typo (`$026B22`: `#$253E` → `#$266A`).
+  3. Residual speed/RPM not cleared on driving stage init (`$0255BE`), preventing forward road scroll during Stage 2–11 shoulder pull-out animations.
 
 ## Applying the `.ips` Patch
 A prebuilt distributable patch is included at [`build/Technocop-Reslopped.ips`](build/Technocop-Reslopped.ips). Apply it to a clean `Technocop (USA).md` (`CRC32: 7459AD06`) using any IPS patcher (such as [RomPatcher.js](https://www.marcrobledo.com/RomPatcher.js/), Flips, or Lunar IPS).

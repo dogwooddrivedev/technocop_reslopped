@@ -19,9 +19,11 @@ Patched behavior:
   1. NOPs the 50% RNG downward-drift assignment at $02DF28-$02DF3B so non-explosive
      thrown objects (`+$1E == 0`) always fly flat and pass cleanly over a ducking player.
      (Lobbed grenades, type 3 / `+$1E == 1`, still arc and explode normally.)
-  2. NOPs the `$FF2542 == 0` guard in both $02E17C-$02E185 (thrown objects) and
-     $02D09A-$02D0A3 (enemy gunshots) so crouched ready-stance (`$FF253E != 0`)
-     consistently counts as crouched.
+  2. Replaces `tst.w $ff2542.l` with `tst.w $ff2544.l` (`shoot_holster_step`, which stays
+     non-zero `5` throughout crouched aim/fire/ready-stance and clears to `0` at `$02F58A`
+     once `$FF251A = 4` takes over) in both $02E17C (thrown objects) and $02D09A (enemy
+     gunshots), so crouched ready-stance (`$FF253E != 0`, `$FF2542 == 0`, `$FF2544 != 0`)
+     consistently counts as crouched while standing (`$FF2544 == 0`) can never falsely dodge.
   3. Raises the spawn Y of flat thrown objects (types 0/1 at $02D2BA and type 2 at
      $02D456) by `THROWN_PROJ_Y_SHIFT` (`-10` px, changing `addi.w #$000F, d2` to
      `addi.w #$0005, d2`) so projectiles sail cleanly over crouched Technocop's head
@@ -57,24 +59,12 @@ def apply(rom: RomImage) -> None:
         ),
     )
 
-    # 2. Treat crouched ready-stance ($FF253E != 0, $FF2540 == 0) as crouched for
-    #    both thrown objects ($02E17C..$02E185) and enemy gunshots ($02D09A..$02D0A3)
-    rom.nop_range(
-        0x02E17C,
-        0x02E186,
-        expected=bytes.fromhex(
-            "4A7900FF2542"  # tst.w  $ff2542.l
-            "6700000C"      # beq.w  $2e190
-        ),
-    )
-    rom.nop_range(
-        0x02D09A,
-        0x02D0A4,
-        expected=bytes.fromhex(
-            "4A7900FF2542"  # tst.w  $ff2542.l
-            "6700000C"      # beq.w  $2d0ae
-        ),
-    )
+    # 2. Treat crouched ready-stance ($FF253E != 0, $FF2540 == 0, $FF2544 != 0) as crouched
+    #    for both thrown objects ($02E17C) and enemy gunshots ($02D09A) by testing
+    #    $FF2544 (`shoot_holster_step`, stays non-zero through ready-stance and clears at
+    #    $02F58A) instead of $FF2542 (`shoot_fire_step`, which hits 0 at ready-stance end).
+    rom.write_u16(0x02E180, 0x2544, expected=0x2542)
+    rom.write_u16(0x02D09E, 0x2544, expected=0x2542)
 
     # 3. Raise spawn Y of flat thrown objects (types 0/1 at $02D2BA, type 2 at $02D456)
     if THROWN_PROJ_Y_SHIFT != 0:

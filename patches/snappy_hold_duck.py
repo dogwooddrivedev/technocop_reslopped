@@ -51,12 +51,18 @@ def apply(rom: RomImage) -> None:
         max_len=6,
     )
 
-    # 3. Hold-to-duck: remove sticky-crouch check (`tst.w $ff251c.l; beq.b $2ec68`) at $02ECDC..$02ECE4
-    #    so when Down is not held and $FF251A != 0, control always falls through to `bra.b $2ecca`.
-    rom.nop_range(
+    # 3. Hold-to-duck: replace sticky-crouch check (`tst.w $ff251c.l; beq.b $2ec68`) at
+    #    $02ECDC..$02ECE4 with `clr.w $ff253e.l; nop` so releasing Down immediately clears
+    #    crouch_shoot_flag (mirroring vanilla's $02EA40 Up-to-stand clear) and falls through
+    #    to `bra.b $2ecca`.
+    rom.write_asm(
         0x02ECDC,
-        0x02ECE4,
+        """
+        clr.w   0x00FF253E.l
+        nop
+        """,
         expected=bytes.fromhex("4A7900FF251C6784"),
+        max_len=8,
     )
 
     # 4. Post-crouched-shot release: remove `ori.w #2, d0` at $02F59E so real Down state in d0

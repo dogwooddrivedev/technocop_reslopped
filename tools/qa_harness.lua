@@ -1152,6 +1152,102 @@ tests.t4_duck_throws_damage_bugfixes = function()
     end
     log_info("Symmetric Magnum bullet speed verified: +32 R / -32 L")
 
+    -- 1b. Regression check: crouched shot -> release Down to stand up MUST clear $FF253E
+    --     so standing TC is hit by thrown projectiles (and crouched/ready-stance still dodges).
+    local function inject_flat_proj(dx)
+        local px = r16(0xFF1764)
+        local py = r16(0xFF1766)
+        local base = 0xFF290C
+        for off = 0, 30, 2 do w16(base + off, 0) end
+        w32(base + 0x00, 0x00031CCE) -- spinning thrown object
+        w16(base + 0x04, 4)          -- anim frame count
+        w16(base + 0x08, px + dx)    -- X
+        w16(base + 0x0A, py + 7)     -- Y
+        w16(base + 0x10, 0xFFF8)     -- vx = -8 px/tick
+        w16(0xFF2870, 1)             -- activate slot 0
+    end
+
+    -- Crouch + fire, then release Down to stand up (no standing shot!)
+    local saw_crouch_shoot = false
+    for f = 1, 36 do
+        clear_buttons()
+        hold("P1 Down")
+        if f >= 10 and f <= 14 then hold("P1 B") end
+        coroutine.yield()
+        if r16(0xFF253E) ~= 0 and r16(0xFF2544) ~= 0 then
+            saw_crouch_shoot = true
+        end
+    end
+    clear_buttons()
+    wait_frames(32) -- finish ready-stance/holster + stand up
+    if not saw_crouch_shoot then
+        fail("Crouched shot never set $FF253E/$FF2544")
+        return
+    end
+    local cs_stand = r16(0xFF251A)
+    local csf_stand = r16(0xFF253E)
+    local hol_stand = r16(0xFF2544)
+    if cs_stand ~= 0 or csf_stand ~= 0 or hol_stand ~= 0 then
+        fail(string.format("Stale crouch state after standing up! $FF251A=%d $FF253E=%d $FF2544=%d",
+            cs_stand, csf_stand, hol_stand))
+        return
+    end
+
+    -- Standing after crouched shot: flat projectile MUST hit!
+    w16(0xFF004C, 0)
+    local hp_stand_before = r16(0xFF25AE)
+    inject_flat_proj(24)
+    local stand_hit = false
+    for _ = 1, 32 do
+        clear_buttons()
+        coroutine.yield()
+        if r16(0xFF25AE) < hp_stand_before then
+            stand_hit = true
+            break
+        end
+    end
+    if not stand_hit then
+        fail("Standing TC was NOT hit by flat projectile after crouched shot!")
+        return
+    end
+
+    -- Crouched: flat projectile MUST miss!
+    wait_frames(16, "P1 Down")
+    w16(0xFF004C, 0)
+    local hp_crouch_before = r16(0xFF25AE)
+    inject_flat_proj(24)
+    wait_frames(32, "P1 Down")
+    if r16(0xFF25AE) ~= hp_crouch_before then
+        fail("Crouched TC was hit by flat projectile!")
+        return
+    end
+    wait_frames(16) -- stand back up
+
+    -- Crouched ready-stance (Down+B from standing): flat projectile MUST miss!
+    for f = 1, 6 do
+        clear_buttons()
+        hold("P1 Down")
+        hold("P1 B")
+        coroutine.yield()
+    end
+    clear_buttons()
+    wait_frames(4)
+    w16(0xFF004C, 0)
+    local hp_ready_before = r16(0xFF25AE)
+    inject_flat_proj(16)
+    wait_frames(16)
+    if r16(0xFF25AE) ~= hp_ready_before then
+        fail("Crouched ready-stance TC was hit by flat projectile!")
+        return
+    end
+
+    -- Restore full health & clear i-frames/knockback before indoor combat check
+    wait_frames(20)
+    w16(0xFF25AE, 0x0090)
+    w16(0xFF004C, 0)
+    w16(0xFF0048, 0)
+    log_info("Standing-after-crouch-shot hit + crouch/ready-stance dodge verified")
+
     -- 2. Enter Stage 1 building to verify combat: duck under throws, damage feedback, wounded cooldown
     if not walk_into_building(1600) then return end
 

@@ -266,10 +266,13 @@ def _fix_sat_overflow(rom: RomImage) -> None:
 
 
 def _fix_attack2_crouch(rom: RomImage) -> None:
-    # $02D022: tst.w $ff251a.l; bne.b $2d044 -> also skip when $FF253E != 0 (crouch-shoot)
+    # $02D022: tst.w $ff251a.l; bne.b $2d044 -> also skip during active crouched shot
+    # ($FF2544 != 0 && $FF253E != 0), without ever treating stale $FF253E as crouched.
     cave = rom.alloc_asm("""
         tst.w   0x00FF251A.l
         bne.s   .crouched
+        tst.w   0x00FF2544.l
+        beq.s   .crouched
         tst.w   0x00FF253E.l
     .crouched:
         rts

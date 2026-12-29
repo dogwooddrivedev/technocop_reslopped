@@ -113,17 +113,50 @@ def apply(rom: RomImage) -> None:
     )
     rom.nop_range(0x027C4E, 0x027C50, expected=bytes.fromhex("1776"))
 
-    # 6. Faster auto-braking during "PULLING OVER NOW!" ($029092..$029097)
+    # 6. Faster auto-braking & full-stop gate during "PULLING OVER NOW!" ($029092..$0290A5)
+    #    Calls $0293DA AUTOBRAKE_CALLS times, matches $FF1648 Z-speed deceleration so the
+    #    car doesn't lag behind RPM with 32-bit speed ramping, and waits until both RPM < $32
+    #    and Z-speed <= $1F40 (then zeros both) before starting the shoulder pull-over anim.
     brake_calls = "\n".join(
-        "        moveq   #0, d1\n        jsr     0x0293DA"
+        "        moveq   #0, d1\n        jsr     0x000293DA.l"
         for _ in range(AUTOBRAKE_CALLS)
     )
+    extra_z_decel = (AUTOBRAKE_CALLS - 1) * 0x1F40
+    z_decel_asm = (
+        f"""
+        move.l  0x00FF1648.l, d0
+        sub.l   0x00FF1644.l, d0
+        ble.s   .z_synced
+        cmpi.l  #0x{extra_z_decel:08X}, d0
+        ble.s   .snap_z
+        subi.l  #0x{extra_z_decel:08X}, 0x00FF1648.l
+        bra.s   .z_synced
+    .snap_z:
+        move.l  0x00FF1644.l, 0x00FF1648.l
+    .z_synced:"""
+        if extra_z_decel > 0
+        else ""
+    )
     cave_fast_autobrake = rom.alloc_asm(f"""
-{brake_calls}
+{brake_calls}{z_decel_asm}
+        cmpi.w  #0x0032, 0x00FF163C.l
+        bge.s   .still_braking
+        cmpi.l  #0x00001F40, 0x00FF1648.l
+        bgt.s   .still_braking
+        clr.w   0x00FF163C.l
+        clr.l   0x00FF1644.l
+        clr.l   0x00FF1648.l
+        jmp     0x000290A6.l
+    .still_braking:
         rts
     """)
-    rom.patch_jsr(
+    rom.patch_jmp(
         0x029092,
         cave_fast_autobrake,
         expected=bytes.fromhex("4EB9000293DA"),
+    )
+    rom.nop_range(
+        0x029098,
+        0x0290A6,
+        expected=bytes.fromhex("0C79003200FF163C6D0000044E75"),
     )

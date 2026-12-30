@@ -28,7 +28,7 @@ Rework the Sega Genesis game **Technocop (USA)** into a genuinely fun, responsiv
 **Do NOT finish any task or hand off to the user/next agent until every applicable box is done:**
 - [ ] **Verified (Full Patched ROM):** If any patch or tool changed, `python3 tools/build.py --verify` passed (exit code 0) and required `python3 tools/qa_suite.py` checks passed (targeted `--filter` for scoped tweaks; full suite for critical fixes, shared hooks, new features, and user handoffs).
 - [ ] **Regression Test Added:** Every bug fix or new feature has a permanent assertion in `tools/qa_harness.lua` (never leave reproducers only in `/tmp/`).
-- [ ] **Bugs Doc Updated:** Checked off fixed items in [docs/BUGS.md](docs/BUGS.md) (or logged newly discovered issues).
+- [ ] **Bugs Doc Updated:** Removed fixed bugs from [docs/BUGS.md](docs/BUGS.md) (keep it open-bugs-only, no historical log; add any newly discovered issues or concise reusable pitfalls).
 - [ ] **Memory Map Updated:** Every newly confirmed ROM routine, RAM address, or hardware/state finding is recorded in [docs/MEMORY_MAP.md](docs/MEMORY_MAP.md) with `[verified]` or `[hypothesis]` tags.
 - [ ] **README Updated:** After adding, removing, or materially changing a user-visible feature/patch, updated [README.md](README.md).
 - [ ] **Design Updated:** Checked off completed items and recorded tunable constants / decisions in [docs/DESIGN.md](docs/DESIGN.md).

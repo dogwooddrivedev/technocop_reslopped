@@ -11,16 +11,18 @@ Wrist HUD uses Palette 0 and suspect portrait uses Palette 3, so both stay 100% 
   - Pure black void ($000), no border frame, no header title, no bottom legend
   - Deep midnight-navy room interiors ($400)
   - Crisp 1px electric violet-blue ceilings, floors, and dividing walls ($C24)
-  - Open floor holes/pits (navy flows seamlessly through floor gaps)
+  - Open floor holes, wide chasms, half-open drops, and open ledges (navy flows
+    seamlessly through open pits; walls are ONLY drawn where real solid walls exist)
   - Solid bright emerald-green vertical bar for the EXIT / ENTRY door ($0C0)
   - Solid warm golden-yellow vertical bars for elevator stops ($4CE, with
     centered shafts connecting distant floors across empty void)
   - Blinking neon-pink diamond marker for Technocop's position ($C6E)
-  - Automatic scale: <= 6 floors (Stages 1-4, 6-7) render at tall 16px/floor;
-    7..13 floors (Stages 5, 8-11) render at compact 8px/floor so the entire
+  - Automatic scale: <= 6 floors (Stages 1-4, 6-7, 10) render at tall 16px/floor;
+    7..12 floors (Stages 5, 8-9, 11) render at compact 8px/floor so the entire
     building always fits at once with zero scrolling.
   - Fog-of-War (FOG_OF_WAR = True by default; flip to False for always-visible
-    blueprints): tracks visited cells in a 130-byte bitfield at $FF1900..$FF1981.
+    blueprints): tracks visited cells in a 130-byte bitfield at $FF1900..$FF1981,
+    stopping sightlines at solid walls so rooms behind walls stay hidden until reached.
   - Preserves the stock pause cheat-code listener ($03341E) and keeps Z80
     audio ($025072) running smoothly while paused.
 
@@ -29,11 +31,11 @@ Hardware / VDP architecture:
     demand every gameplay tick ($033536/$0007A8). During pause, SAT[0] link=0
     hides gameplay sprites, freeing $7000..$BFFF completely:
       * $7000..$ADBF (494 tiles, $380..$56D): live-composed 38x13 neon
-        blueprint canvas (Palette 3, streamed directly to VDP on pause entry).
+        blueprint canvas (Palette 1, streamed directly to VDP on pause entry).
       * $B000..$B03F (2 tiles, $580..$581): solid black void tile + neon-pink
-        diamond player marker sprite (Palette 3).
+        diamond player marker sprite (Palette 1).
   - Uses VDP Reg 18 ($8F -> $80 -> $8F) to overlay Window Plane rows 0..14
-    while preserving HScroll ($F000..$F003), Palette 3 CRAM ($FF20EA), and
+    while preserving HScroll ($F000..$F003), Palette 1 CRAM ($FF20AA), and
     leaving Plane A/B and the Palette 0 Wrist HUD untouched.
 
 Cross-references: docs/MEMORY_MAP.md ($000402, $000638, $001652, $025072,
@@ -134,7 +136,7 @@ def _pack_4bpp_tile(rows: list[list[int]]) -> bytes:
 
 def _build_static_tiles() -> bytes:
     """
-    Build the 2 static Palette 3 tiles for VRAM $B000:
+    Build the 2 static Palette 1 tiles for VRAM $B000:
       Tile 0 ($580): solid black void (idx 1 = $000) for outer margin rows/cols
       Tile 1 ($581): crisp 7x7 neon-pink diamond sprite (idx 6 = $C6E)
     """
@@ -177,8 +179,8 @@ def apply(rom: RomImage) -> None:
     # 1. Shared helpers: player position, Fog-of-War reveal, Fog-of-War clear
     # -----------------------------------------------------------------------
     calc_player_pos_addr = rom.alloc_asm("""
-        /* Compute Technocop's (player_col, player_tr) matching $02FEF4..$02FF2E.
-         * Out: d0.w = player_col (0..79), d1.w = player_tr (0..12)
+        /* Compute Technocop's (player_col, player_tr, feet_row) matching $02FEF4..$02FF2E.
+         * Out: d0.w = player_col (0..79), d1.w = player_tr (0..12), d2.w = feet_row
          * Clobbers: d0-d3
          */
         move.l  0x00FF2558.l, d0
@@ -207,11 +209,12 @@ def apply(rom: RomImage) -> None:
         ble.s   .col_max_ok
         moveq   #79, d0
     .col_max_ok:
-        subq.w  #2, d1
+        move.w  d1, d2                  /* d2 = raw feet_row for wall-stopped fog sightline */
+        subq.w  #4, d1
         bge.s   .tr_min_ok
         moveq   #0, d1
     .tr_min_ok:
-        lsr.w   #2, d1                  /* tile_row = (feet_row - 2) >> 2 */
+        lsr.w   #2, d1                  /* tile_row = (feet_row - 4) >> 2 (exact on all 11 stages!) */
         cmp.w   #12, d1
         ble.s   .tr_max_ok
         moveq   #12, d1
@@ -220,34 +223,88 @@ def apply(rom: RomImage) -> None:
     """)
 
     fog_reveal_addr = rom.alloc_asm(f"""
-        /* Mark [col - R .. col + R] on tile_row d1 as visited in RAM_FOG_BITS.
-         * In: d0.w = col (0..79), d1.w = tr (0..12). Preserves all regs.
+        /* Mark visited cells in RAM_FOG_BITS on tile_row d1 within ±R cols of d0,
+         * stopping left/right sightlines after marking the first solid wall (obj==2)
+         * on feet_row d2 so rooms behind solid walls stay hidden until visited.
+         * In: d0.w = col (0..79), d1.w = tr (0..12), d2.w = feet_row. Preserves all regs.
          */
-        movem.l d0-d5/a0, -(a7)
+        movem.l d0-d7/a0-a1, -(a7)
         mulu.w  #10, d1
         lea     0x{RAM_FOG_BITS:08X}.l, a0
         adda.w  d1, a0
-        move.w  d0, d2
-        subq.w  #{FOG_REVEAL_RADIUS_COLS}, d2
-        bge.s   .r_min_ok
-        moveq   #0, d2
-    .r_min_ok:
-        move.w  d0, d3
-        addq.w  #{FOG_REVEAL_RADIUS_COLS}, d3
-        cmp.w   #79, d3
-        ble.s   .r_max_ok
-        moveq   #79, d3
-    .r_max_ok:
-    .r_loop:
-        move.w  d2, d4
+
+        /* Always mark current column visited */
+        move.w  d0, d4
         lsr.w   #3, d4
-        move.w  d2, d5
+        move.w  d0, d5
         and.w   #7, d5
         bset    d5, (a0, d4.w)
-        addq.w  #1, d2
-        cmp.w   d3, d2
-        ble.s   .r_loop
-        movem.l (a7)+, d0-d5/a0
+
+        /* Compute a1 = &$FF405A[feet_row * $A0] if 0 <= feet_row < total_rows, else NULL */
+        suba.l  a1, a1
+        moveq   #0, d6
+        move.w  0x00FF008E.l, d6
+        divu.w  #0x00A0, d6
+        tst.w   d2
+        blt.s   .obj_row_done
+        cmp.w   d6, d2
+        bge.s   .obj_row_done
+        move.w  d2, d6
+        mulu.w  #0x00A0, d6
+        lea     0x00FF405A.l, a1
+        adda.l  d6, a1
+    .obj_row_done:
+
+        /* Scan right: col + 1 .. min(79, col + R), stopping after first obj==2 wall */
+        move.w  d0, d3
+        moveq   #{FOG_REVEAL_RADIUS_COLS - 1}, d7
+    .rev_right:
+        addq.w  #1, d3
+        cmp.w   #79, d3
+        bgt.s   .rev_right_done
+        move.w  d3, d4
+        lsr.w   #3, d4
+        move.w  d3, d5
+        and.w   #7, d5
+        bset    d5, (a0, d4.w)
+        move.l  a1, d4
+        beq.s   .rev_right_next
+        move.w  d3, d4
+        add.w   d4, d4
+        move.w  (a1, d4.w), d4
+        lsr.w   #8, d4
+        lsr.w   #1, d4
+        cmp.w   #2, d4
+        beq.s   .rev_right_done
+    .rev_right_next:
+        dbra    d7, .rev_right
+    .rev_right_done:
+
+        /* Scan left: col - 1 .. max(0, col - R), stopping after first obj==2 wall */
+        move.w  d0, d3
+        moveq   #{FOG_REVEAL_RADIUS_COLS - 1}, d7
+    .rev_left:
+        subq.w  #1, d3
+        blt.s   .rev_left_done
+        move.w  d3, d4
+        lsr.w   #3, d4
+        move.w  d3, d5
+        and.w   #7, d5
+        bset    d5, (a0, d4.w)
+        move.l  a1, d4
+        beq.s   .rev_left_next
+        move.w  d3, d4
+        add.w   d4, d4
+        move.w  (a1, d4.w), d4
+        lsr.w   #8, d4
+        lsr.w   #1, d4
+        cmp.w   #2, d4
+        beq.s   .rev_left_done
+    .rev_left_next:
+        dbra    d7, .rev_left
+    .rev_left_done:
+
+        movem.l (a7)+, d0-d7/a0-a1
         rts
     """)
 
@@ -265,7 +322,7 @@ def apply(rom: RomImage) -> None:
     # -----------------------------------------------------------------------
     # 2. Neon blueprint half-column composer (writes 8 words for 4x8 px half-tile)
     # -----------------------------------------------------------------------
-    # Palette 3 indices: 1=black void, 2=navy room, 3=violet-blue line,
+    # Palette 1 indices: 1=black void, 2=navy room, 3=violet-blue line,
     #                    4=emerald green door, 5=gold elevator
     # In:
     #   d0.w = map col c (2..77)
@@ -317,21 +374,41 @@ def apply(rom: RomImage) -> None:
         bra.w   .fill_solid
 
     .is_room:
-        /* Read neighbor room bits (left_c, right_c, above) */
-        moveq   #0, d5
-        move.b  -1(a0), d5              /* left_c */
-        moveq   #0, d6
-        move.b  1(a0), d6               /* right_c */
+        /* Read above cell (d7 = grid[(tr-1)*80 + c] if tr > 0 and above is revealed in fog) */
         moveq   #0, d7                  /* above = 0 if tr == 0 */
         tst.w   d1
         beq.s   .above_ready
         move.b  -80(a0), d7             /* grid[(tr-1)*80 + c] */
+        tst.w   d3                      /* check_fog? */
+        beq.s   .above_ready
+        /* If above cell is still hidden in Fog-of-War, treat above as void so this
+         * explored floor still draws its crisp 1px top ceiling line against black fog! */
+        move.w  d1, d5
+        subq.w  #1, d5
+        mulu.w  #10, d5
+        lea     0x{RAM_FOG_BITS:08X}.l, a1
+        adda.w  d5, a1
+        move.w  d0, d5
+        lsr.w   #3, d5
+        move.w  d0, d6
+        and.w   #7, d6
+        btst    d6, (a1, d5.w)
+        bne.s   .above_ready
+        moveq   #0, d7
     .above_ready:
 
-        /* Determine body_w (d3) for deep navy room interior + optional 1px violet-blue wall */
+        /* Read horizontal neighbor room bits (left_c in d5, right_c in d6) */
+        moveq   #0, d5
+        move.b  -1(a0), d5              /* left_c */
+        moveq   #0, d6
+        move.b  1(a0), d6               /* right_c */
+
+        /* Determine body_w (d3) for deep navy room interior + optional 1px violet-blue wall.
+         * ONLY draw vertical walls when BIT_WALL is set (never fake outer walls on open pits/ledges!).
+         */
         move.w  #0x2222, d3             /* default: deep midnight-navy room fill */
         btst    #2, d4                  /* BIT_WALL */
-        beq.s   .chk_outer_edge
+        beq.s   .body_ready
         /* Solid wall cell: outer-left ($3222), outer-right ($2223), or interior ($2322) */
         btst    #0, d5                  /* left_c has BIT_ROOM? */
         beq.s   .wall_left
@@ -339,11 +416,6 @@ def apply(rom: RomImage) -> None:
         beq.s   .wall_right
         move.w  #0x2322, d3             /* 1px electric violet-blue interior dividing wall */
         bra.s   .body_ready
-    .chk_outer_edge:
-        btst    #0, d5                  /* left_c has BIT_ROOM? */
-        beq.s   .wall_left
-        btst    #0, d6                  /* right_c has BIT_ROOM? */
-        bne.s   .body_ready
     .wall_right:
         move.w  #0x2223, d3             /* 1px violet-blue right outer wall */
         bra.s   .body_ready
@@ -467,6 +539,31 @@ def apply(rom: RomImage) -> None:
     rom.patch_jsr(
         0x02AA16,
         clear_outdoor_hook,
+        expected=bytes.fromhex("427900FF0026"),
+    )
+
+    # Also guard building exit ($02AAE8: clr.w $ff0026.l) in case unpause immediately triggers exit door
+    clear_exit_hook = rom.alloc_asm(f"""
+        tst.w   0x{RAM_UNPAUSE_PENDING:08X}.l
+        beq.s   .ex_no_unp
+        movem.l d0/a0, -(a7)
+        move.w  #0x8F02, 0x00C00004.l
+        move.l  #0xC0200000, 0x00C00004.l
+        lea     0x00FF20AA.l, a0
+        moveq   #7, d0
+    .ex_pal_loop:
+        move.w  (a0)+, 0x00C00000.l
+        dbra    d0, .ex_pal_loop
+        move.w  #0x928F, 0x00C00004.l
+        clr.w   0x{RAM_UNPAUSE_PENDING:08X}.l
+        movem.l (a7)+, d0/a0
+    .ex_no_unp:
+        clr.w   0x00FF0026.l
+        rts
+    """)
+    rom.patch_jsr(
+        0x02AAE8,
+        clear_exit_hook,
         expected=bytes.fromhex("427900FF0026"),
     )
 
@@ -624,8 +721,15 @@ def apply(rom: RomImage) -> None:
         ble.s   .rows_ok
         moveq   #54, d4
     .rows_ok:
-        /* Pass 1: Scan $FF405A rows r = 2 .. total_rows - 1, cols c = 2 .. 77 */
-        moveq   #2, d2
+        moveq   #0, d5                  /* d5 = max_tr seen across real floor rows */
+
+        /* Pass 1: Scan real floor rows r = 4 .. total_rows - 1, cols c = 2 .. 77.
+         * A row is a real floor row iff it contains >= 3 contiguous tiles in {{1,2,3,$62}}
+         * (accepts 100% of playable floor rows across all 11 stages, rejects elevator
+         * doorway rows [max 2 contiguous 1s], elevator stop rows, and unreachable r01,
+         * and preserves isolated outer walls next to open pits!).
+         */
+        moveq   #4, d2
     .scan_row_loop:
         cmp.w   d4, d2
         bge.w   .scan_rows_done
@@ -634,13 +738,45 @@ def apply(rom: RomImage) -> None:
         lea     0x00FF405A.l, a0
         adda.l  d0, a0
         addq.l  #4, a0                  /* col 2 */
+
+        /* Row filter: check for >= 3 contiguous tiles in {{1, 2, 3, $62}} */
+        movea.l a0, a2
+        moveq   #0, d6                  /* consecutive count */
+        moveq   #75, d3                 /* cols 2..77 */
+    .chk_floor_row:
+        move.w  (a2)+, d0
+        lsr.w   #8, d0
+        lsr.w   #1, d0
+        cmp.w   #0x0062, d0
+        beq.s   .cfr_hit
+        cmp.w   #1, d0
+        blt.s   .cfr_reset
+        cmp.w   #3, d0
+        ble.s   .cfr_hit
+    .cfr_reset:
+        moveq   #0, d6
+        dbra    d3, .chk_floor_row
+        bra.w   .scan_next_row          /* not a floor row (elevator stop/doorway/empty) */
+    .cfr_hit:
+        addq.w  #1, d6
+        cmp.w   #3, d6
+        bge.s   .is_real_floor_row
+        dbra    d3, .chk_floor_row
+        bra.w   .scan_next_row
+
+    .is_real_floor_row:
+        /* tr = min((r - 4) >> 2, 12) -> exact 0-indexed floors on all 11 stages! */
         move.w  d2, d0
-        subq.w  #2, d0
+        subq.w  #4, d0
         lsr.w   #2, d0
         cmp.w   #12, d0
         ble.s   .scan_tr_ok
         moveq   #12, d0
     .scan_tr_ok:
+        cmp.w   d5, d0
+        ble.s   .max_tr_ok
+        move.w  d0, d5
+    .max_tr_ok:
         mulu.w  #80, d0
         lea     0x{RAM_SCAN_GRID:08X}.l, a1
         adda.w  d0, a1
@@ -657,31 +793,35 @@ def apply(rom: RomImage) -> None:
         blt.s   .scan_next_col
         cmp.w   #3, d0
         bgt.s   .scan_next_col
-        /* Verify horizontal neighbor is 1, 2, 3, or $62 (floor row filter) */
+        cmp.w   #2, d0
+        beq.s   .mark_wall
+        ori.b   #0x{BIT_ROOM | BIT_FLOOR:02X}, (a1)
+        bra.s   .scan_next_col
+    .mark_wall:
+        /* Solid wall: attach BIT_FLOOR only if horizontally adjacent to floor/wall/door,
+         * so isolated outer walls along open shafts don't sprout a 4px floor stub. */
+        ori.b   #0x{BIT_ROOM | BIT_WALL:02X}, (a1)
         move.w  -2(a0), d1
         lsr.w   #8, d1
         lsr.w   #1, d1
         cmp.w   #0x0062, d1
-        beq.s   .is_floor_row
+        beq.s   .wall_has_floor
         cmp.w   #1, d1
-        blt.s   .chk_right_nb
+        blt.s   .chk_wall_rnb
         cmp.w   #3, d1
-        ble.s   .is_floor_row
-    .chk_right_nb:
+        ble.s   .wall_has_floor
+    .chk_wall_rnb:
         move.w  2(a0), d1
         lsr.w   #8, d1
         lsr.w   #1, d1
         cmp.w   #0x0062, d1
-        beq.s   .is_floor_row
+        beq.s   .wall_has_floor
         cmp.w   #1, d1
         blt.s   .scan_next_col
         cmp.w   #3, d1
         bgt.s   .scan_next_col
-    .is_floor_row:
-        ori.b   #0x{BIT_ROOM | BIT_FLOOR:02X}, (a1)
-        cmp.w   #2, d0
-        bne.s   .scan_next_col
-        ori.b   #0x{BIT_WALL:02X}, (a1)
+    .wall_has_floor:
+        ori.b   #0x{BIT_FLOOR:02X}, (a1)
         bra.s   .scan_next_col
     .mark_door:
         ori.b   #0x{BIT_ROOM | BIT_FLOOR | BIT_DOOR:02X}, (a1)
@@ -690,30 +830,43 @@ def apply(rom: RomImage) -> None:
         addq.l  #1, a1
         dbra    d3, .scan_col_loop
 
+    .scan_next_row:
         addq.w  #1, d2
         bra.w   .scan_row_loop
     .scan_rows_done:
 
-        /* Pass 1b: Always mark building exit door from $02AE00[$FF2512*2] (col 7) */
+        /* Pass 1b: Always mark building exit door from $02AE00[$FF2512*2] (col 7)
+         * exit_feet_r = spawn_row + 4 -> exit_tr = (exit_feet_r - 4) >> 2 = spawn_row >> 2.
+         */
         move.w  0x00FF2512.l, d0
         add.w   d0, d0
         lea     0x0002AE00.l, a0
         moveq   #0, d1
         move.w  (a0, d0.w), d1
         divu.w  #0x00A0, d1
-        addq.w  #2, d1
         lsr.w   #2, d1
         cmp.w   #12, d1
         ble.s   .exit_tr_ok
         moveq   #12, d1
     .exit_tr_ok:
+        cmp.w   d5, d1
+        ble.s   .exit_max_ok
+        move.w  d1, d5
+    .exit_max_ok:
+        addq.w  #1, d5                  /* n_trows = max_tr + 1 (1..13) */
+        move.w  d5, 0x{RAM_N_TROWS:08X}.l
+
         mulu.w  #80, d1
         addq.w  #7, d1
         lea     0x{RAM_SCAN_GRID:08X}.l, a0
         ori.b   #0x{BIT_ROOM | BIT_FLOOR | BIT_DOOR:02X}, (a0, d1.w)
         andi.b  #0x{(~BIT_WALL) & 0xFF:02X}, (a0, d1.w)
 
-        /* Pass 2: Detect floor holes/pits (1..5 empty cols bounded by non-wall floor) */
+        /* Pass 2: Mark open interior pits, wide chasms, and half-open drops of ANY width.
+         * Any gap [d5..d3-1] bounded on left (d5-1) and right (d3) by solid floor/wall
+         * cells where AT LEAST ONE bounding cell is NOT BIT_WALL (excluding wall-to-wall
+         * exterior void #...#) is open interior space -> mark BIT_ROOM with BIT_FLOOR=0.
+         */
         moveq   #0, d2                  /* tr = 0..12 */
     .hole_row_loop:
         move.w  d2, d0
@@ -724,33 +877,30 @@ def apply(rom: RomImage) -> None:
     .hole_col_loop:
         cmp.w   #78, d3
         bge.s   .hole_next_row
-        btst    #1, (a0, d3.w)          /* BIT_FLOOR? */
+        move.b  (a0, d3.w), d0
+        andi.b  #0x{BIT_FLOOR | BIT_WALL:02X}, d0
         bne.s   .hole_inc_col
-        /* Found start of floor gap at d5 = d3 */
+        /* Found start of empty gap at d5 = d3 */
         move.w  d3, d5
     .hole_span_loop:
         addq.w  #1, d3
         cmp.w   #78, d3
         bge.s   .hole_next_row
-        btst    #1, (a0, d3.w)
-        beq.s   .hole_span_loop
-        /* Gap is [d5 .. d3-1]; check 1 <= len <= 5 and d5 > 2 */
-        cmp.w   #2, d5
-        ble.s   .hole_col_loop
-        move.w  d3, d0
-        sub.w   d5, d0
-        cmp.w   #5, d0
-        bgt.s   .hole_col_loop
-        /* Check left neighbor (d5-1) and right neighbor (d3) are floor & NOT wall */
-        move.b  -1(a0, d5.w), d0
-        andi.b  #0x{BIT_FLOOR | BIT_WALL:02X}, d0
-        cmpi.b  #0x{BIT_FLOOR:02X}, d0
-        bne.s   .hole_col_loop
         move.b  (a0, d3.w), d0
         andi.b  #0x{BIT_FLOOR | BIT_WALL:02X}, d0
-        cmpi.b  #0x{BIT_FLOOR:02X}, d0
+        beq.s   .hole_span_loop
+        /* Gap is [d5 .. d3-1]; require bounded left (d5 > 2 with floor/wall at d5-1) */
+        cmp.w   #2, d5
+        ble.s   .hole_col_loop
+        move.b  -1(a0, d5.w), d0
+        andi.b  #0x{BIT_FLOOR | BIT_WALL:02X}, d0
+        beq.s   .hole_col_loop
+        /* Exclude wall-to-wall exterior void (BOTH d5-1 and d3 have BIT_WALL) */
+        btst    #2, -1(a0, d5.w)
+        beq.s   .hole_mark_loop
+        btst    #2, (a0, d3.w)
         bne.s   .hole_col_loop
-        /* Mark gap cells with BIT_ROOM (leaving BIT_FLOOR = 0 => open hole!) */
+        /* Mark gap cells with BIT_ROOM (leaving BIT_FLOOR = 0 => open pit/chasm!) */
     .hole_mark_loop:
         ori.b   #0x{BIT_ROOM:02X}, (a0, d5.w)
         addq.w  #1, d5
@@ -765,7 +915,10 @@ def apply(rom: RomImage) -> None:
         cmp.w   #13, d2
         blt.s   .hole_row_loop
 
-        /* Pass 3: Overlay elevators from $FF2794 ($FF25B6 entries, 18B each) */
+        /* Pass 3: Overlay elevators from $FF2794 ($FF25B6 entries, 18B each).
+         * Every elevator stop marker sits at elev_stop_r = floor_r - 2, so
+         * tr = (elev_stop_r - 2) >> 2 == (floor_r - 4) >> 2 on 100% of all 11 stages!
+         */
         move.w  0x00FF25B6.l, d3
         beq.s   .elevs_done
         subq.w  #1, d3
@@ -807,6 +960,7 @@ def apply(rom: RomImage) -> None:
         cmp.w   #4, d0
         bgt.s   .elev_step_next
         ori.b   #0x{BIT_ELEV_STOP:02X}, (a3, d1.w)
+        andi.b  #0x{(~BIT_WALL) & 0xFF:02X}, (a3, d1.w)
     .elev_step_next:
         adda.w  #0x00A0, a0
         bra.s   .elev_step_loop
@@ -815,19 +969,8 @@ def apply(rom: RomImage) -> None:
         dbra    d3, .elev_entry_loop
     .elevs_done:
 
-        /* Compute n_trows = clamp((total_rows + 1) >> 2, 1, 13) */
-        move.w  d4, d5
-        addq.w  #1, d5
-        lsr.w   #2, d5
-        cmp.w   #1, d5
-        bge.s   .nt_min
-        moveq   #1, d5
-    .nt_min:
-        cmp.w   #13, d5
-        ble.s   .nt_max
-        moveq   #13, d5
-    .nt_max:
-        move.w  d5, 0x{RAM_N_TROWS:08X}.l
+        /* Load exact n_trows = max_tr + 1 (1..13) computed in Pass 1 / Pass 1b */
+        move.w  0x{RAM_N_TROWS:08X}.l, d5
 
         /* Tall 16px mode if n_trows <= 6, compact 8px mode if 7..13 */
         cmp.w   #6, d5
@@ -868,19 +1011,31 @@ def apply(rom: RomImage) -> None:
 
     /* ===================== OUTDOOR STREET SETUP ===================== */
     .setup_outdoor:
-        /* Populate tr=0 in RAM_SCAN_GRID with continuous street + green entry door ($62) */
+        /* Populate tr=0 in RAM_SCAN_GRID with actual walkable street cols up to
+         * the green building entry door ($62), leaving empty void past the door.
+         */
         lea     0x00FF42DE.l, a0        /* $FF405A + 4*$A0 + 4 (row 4, col 2) */
         lea     0x{RAM_SCAN_GRID + 2:08X}.l, a1
         moveq   #75, d2                 /* cols 2..77 */
     .out_scan_loop:
-        move.b  #0x{BIT_ROOM | BIT_FLOOR:02X}, d1
+        moveq   #0, d1
         move.w  (a0)+, d0
         lsr.w   #8, d0
         lsr.w   #1, d0
         cmp.w   #0x0062, d0
-        bne.s   .out_not_door
-        ori.b   #0x{BIT_DOOR:02X}, d1
-    .out_not_door:
+        beq.s   .out_is_door
+        cmp.w   #1, d0
+        blt.s   .out_store
+        cmp.w   #3, d0
+        bgt.s   .out_store
+        move.b  #0x{BIT_ROOM | BIT_FLOOR:02X}, d1
+        cmp.w   #2, d0
+        bne.s   .out_store
+        ori.b   #0x{BIT_WALL:02X}, d1
+        bra.s   .out_store
+    .out_is_door:
+        move.b  #0x{BIT_ROOM | BIT_FLOOR | BIT_DOOR:02X}, d1
+    .out_store:
         move.b  d1, (a1)+
         dbra    d2, .out_scan_loop
 

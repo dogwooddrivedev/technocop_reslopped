@@ -428,8 +428,22 @@ local function get_player_map_px()
     return cam_col * 32 + px + half * 2 - fine + 0x1B
 end
 
+-- Expected indoor floor row counts per stage (matching patches/pause_minimap.py)
+local EXPECT_NTROWS = { [1]=2,[2]=2,[3]=3,[4]=3,[5]=12,[6]=5,[7]=5,[8]=8,[9]=7,[10]=6,[11]=12 }
+
+-- Find outdoor entry door column in $FF405A row 4 ($FF42DA)
+local function find_outdoor_door_col()
+    for c = 0, 79 do
+        local w = r16(0xFF42DA + c * 2)
+        if ((w >> 9) & 0x7F) == 0x62 then
+            return c
+        end
+    end
+    return -1
+end
+
 -- Pause Mini-Map open/verify/unpause helper
-local function verify_pause_minimap(expect_tall, expect_indoor, snap_tag)
+local function verify_pause_minimap(expect_tall, expect_indoor, snap_tag, stage_num)
     local pre_hs0 = live_hs0
     local pre_hs1 = live_hs1
     local pre_sp  = cpu.state["SP"].value & 0x00FFFFFF
@@ -455,6 +469,9 @@ local function verify_pause_minimap(expect_tall, expect_indoor, snap_tag)
         fail(string.format("Minimap tall_mode mismatch: expected %d, got %d (ntrows=%d)", expect_tall, tall, ntrows))
         return
     end
+    local function scan_cell(tr, c) return r8(0xFF1A00 + tr * 80 + c) end
+    local function fog_bit(tr, c) return (r8(0xFF1900 + tr * 10 + (c >> 3)) & (1 << (c & 7))) ~= 0 end
+
     if expect_indoor then
         local fog_any = 0
         for a = 0xFF1900, 0xFF1981 do
@@ -463,6 +480,114 @@ local function verify_pause_minimap(expect_tall, expect_indoor, snap_tag)
         if fog_any == 0 then
             fail("Indoor minimap fog-of-war bitfield is completely empty!")
             return
+        end
+        if stage_num and EXPECT_NTROWS[stage_num] and ntrows ~= EXPECT_NTROWS[stage_num] then
+            fail(string.format("Stage %dF minimap ntrows=%d (expected %d)", stage_num, ntrows, EXPECT_NTROWS[stage_num]))
+            return
+        end
+        -- Universal invariant across all 11 buildings: every BIT_ELEV_STOP (0x08) must sit on a
+        -- real floor cell (BIT_ROOM|BIT_FLOOR = 0x03, ~BIT_WALL) — catches off-by-1 floor alignment!
+        local elev_stops = 0
+        local door_cells = 0
+        for tr = 0, 12 do
+            for c = 2, 77 do
+                local m = scan_cell(tr, c)
+                if (m & 0x08) ~= 0 then
+                    elev_stops = elev_stops + 1
+                    if (m & 0x07) ~= 0x03 then
+                        fail(string.format("Stage %sF minimap elevator stop at tr=%d c=%d not on real floor (mask=0x%02X)",
+                            tostring(stage_num), tr, c, m))
+                        return
+                    end
+                end
+                if (m & 0x20) ~= 0 then
+                    door_cells = door_cells + 1
+                    if (m & 0x04) ~= 0 then
+                        fail(string.format("Stage %sF minimap door at tr=%d c=%d has BIT_WALL (mask=0x%02X)",
+                            tostring(stage_num), tr, c, m))
+                        return
+                    end
+                end
+            end
+        end
+        if elev_stops == 0 or door_cells == 0 then
+            fail(string.format("Stage %sF minimap missing features (elev_stops=%d door_cells=%d)",
+                tostring(stage_num), elev_stops, door_cells))
+            return
+        end
+        -- Stage-specific geometry & fog-wall-stop regression checks
+        if stage_num == 4 then
+            -- Stage 4 Floor 2 (tr=1) 8-col open chasm [20..27]: BIT_ROOM only (no fake walls!), real wall at col 34
+            for c = 20, 27 do
+                if (scan_cell(1, c) & 0x07) ~= 0x01 then
+                    fail(string.format("Stage 4F tr=1 c=%d chasm mask=0x%02X (expected open pit 0x01)", c, scan_cell(1, c)))
+                    return
+                end
+            end
+            if (scan_cell(1, 19) & 0x07) ~= 0x03 or (scan_cell(1, 28) & 0x07) ~= 0x03 or (scan_cell(1, 34) & 0x04) == 0 then
+                fail(string.format("Stage 4F tr=1 edge/wall mismatch: c19=0x%02X c28=0x%02X c34=0x%02X",
+                    scan_cell(1, 19), scan_cell(1, 28), scan_cell(1, 34)))
+                return
+            end
+            -- Wall-stopped Fog-of-War: spawn floor tr=2 revealed col 7 (locked exit door) and stopped before col 6
+            if not fog_bit(2, 7) or fog_bit(2, 6) then
+                fail(string.format("Stage 4F fog wall-stop mismatch on tr=2: c7=%s c6=%s",
+                    tostring(fog_bit(2, 7)), tostring(fog_bit(2, 6))))
+                return
+            end
+        elseif stage_num == 7 then
+            for _, tr in ipairs({0, 2, 3, 4}) do
+                if (scan_cell(tr, 58) & 0x08) == 0 then
+                    fail(string.format("Stage 7F missing elevator stop at tr=%d c=58 (mask=0x%02X)", tr, scan_cell(tr, 58)))
+                    return
+                end
+            end
+            if (scan_cell(1, 58) & 0x08) ~= 0 then
+                fail("Stage 7F unexpected elevator stop on skipped floor tr=1 c=58!")
+                return
+            end
+        elseif stage_num == 8 then
+            if (scan_cell(3, 8) & 0x07) ~= 0x05 or (scan_cell(3, 50) & 0x07) ~= 0x05 then
+                fail(string.format("Stage 8F isolated outer walls wrong: c8=0x%02X c50=0x%02X",
+                    scan_cell(3, 8), scan_cell(3, 50)))
+                return
+            end
+            if (scan_cell(3, 12) & 0x07) ~= 0x01 or (scan_cell(3, 30) & 0x07) ~= 0x01 then
+                fail(string.format("Stage 8F tr=3 open shafts wrong: c12=0x%02X c30=0x%02X",
+                    scan_cell(3, 12), scan_cell(3, 30)))
+                return
+            end
+        elseif stage_num == 9 then
+            if (scan_cell(1, 19) & 0x07) ~= 0x05 or (scan_cell(1, 21) & 0x07) ~= 0x01 or (scan_cell(6, 60) & 0x08) == 0 then
+                fail(string.format("Stage 9F minimap mismatch: tr1_c19=0x%02X tr1_c21=0x%02X tr6_c60=0x%02X",
+                    scan_cell(1, 19), scan_cell(1, 21), scan_cell(6, 60)))
+                return
+            end
+        elseif stage_num == 10 then
+            for c = 31, 41 do
+                if (scan_cell(3, c) & 0x07) ~= 0x01 then
+                    fail(string.format("Stage 10F tr=3 c=%d chasm mask=0x%02X (expected 0x01)", c, scan_cell(3, c)))
+                    return
+                end
+            end
+        elseif stage_num == 11 then
+            if (scan_cell(9, 58) & 0x08) == 0 or (scan_cell(9, 63) & 0x07) ~= 0x05
+               or (scan_cell(10, 35) & 0x08) == 0 or (scan_cell(10, 38) & 0x08) == 0
+               or (scan_cell(11, 58) & 0x08) == 0 then
+                fail(string.format("Stage 11F bottom floors mismatch: 9/58=%02X 9/63=%02X 10/35=%02X 10/38=%02X 11/58=%02X",
+                    scan_cell(9, 58), scan_cell(9, 63), scan_cell(10, 35), scan_cell(10, 38), scan_cell(11, 58)))
+                return
+            end
+        end
+    else
+        -- Outdoor minimap: street must end at the building entry door (empty void after door_col)
+        local dcol = find_outdoor_door_col()
+        if dcol >= 2 and dcol <= 76 then
+            if (scan_cell(0, dcol) & 0x20) == 0 or scan_cell(0, dcol + 1) ~= 0 then
+                fail(string.format("Outdoor minimap door/end mismatch at c=%d: door=0x%02X next=0x%02X",
+                    dcol, scan_cell(0, dcol), scan_cell(0, dcol + 1)))
+                return
+            end
         end
     end
 
@@ -543,17 +668,6 @@ local function verify_pause_minimap(expect_tall, expect_indoor, snap_tag)
     end
 end
 
--- Find outdoor entry door column in $FF405A row 4 ($FF42DA)
-local function find_outdoor_door_col()
-    for c = 0, 79 do
-        local w = r16(0xFF42DA + c * 2)
-        if ((w >> 9) & 0x7F) == 0x62 then
-            return c
-        end
-    end
-    return -1
-end
-
 -- Walk Technocop on the outdoor street straight through the $62 entry door via real inputs
 -- (Doors in Technocop trigger automatically on walk-over at $0300B0 — no Up press needed!)
 local function walk_into_building(max_f)
@@ -598,7 +712,7 @@ local DRV_TIMES = {
 local ONF_TIMES = {
     {2,0},{2,30},{2,30},{3,0},{3,0},{1,30},{4,0},{2,30},{4,0},{3,30},{4,30}
 }
-local TALL_STAGES = { [1]=1,[2]=1,[3]=1,[4]=1,[5]=0,[6]=1,[7]=1,[8]=0,[9]=0,[10]=0,[11]=0 }
+local TALL_STAGES = { [1]=1,[2]=1,[3]=1,[4]=1,[5]=0,[6]=1,[7]=1,[8]=0,[9]=0,[10]=1,[11]=0 }
 
 -- ===========================================================================
 -- TEST DEFINITIONS
@@ -852,7 +966,7 @@ tests.t3_onfoot_stage = function()
     wait_frames(28)
 
     -- Outdoor Pause Mini-Map check
-    verify_pause_minimap(1, false, (st == 1) and "map_1_out" or nil)
+    verify_pause_minimap(1, false, (st == 1) and "map_1_out" or nil, st)
 
     -- Walk via real inputs to the outdoor entry door and enter the building!
     if not walk_into_building(1600) then return end
@@ -863,8 +977,8 @@ tests.t3_onfoot_stage = function()
 
     -- Indoor Pause Mini-Map check (tall 16px vs compact 8px + Fog-of-War + HScroll/Reg18 restore)
     local exp_tall = TALL_STAGES[st]
-    local snap_tag = (st == 1 or st == 5 or st == 11) and ("map_" .. st .. "_in") or nil
-    verify_pause_minimap(exp_tall, true, snap_tag)
+    local snap_tag = (st == 1 or st == 4 or st == 5 or st == 11) and ("map_" .. st .. "_in") or nil
+    verify_pause_minimap(exp_tall, true, snap_tag, st)
     if st == 1 or st == 5 then snap("onf_" .. st .. "_post_unpause") end
 
     pass(string.format("Stage %dF OK (timer=%d:%02d indoor=1 ntrows=%d tall=%d)",

@@ -23,7 +23,7 @@ For each improvement or bug fix:
 ## Definition of Done (Required After Every Task)
 No task is complete until all applicable items are updated:
 1. **Verified & Regression-Covered:** `build.py --verify` + required `qa_suite.py` checks passed on the full patched ROM, and any new feature or bug fix has a permanent assertion in `tools/qa_harness.lua`.
-2. **[BUGS.md](BUGS.md):** Fixed bugs checked off (or new defects logged).
+2. **[BUGS.md](BUGS.md):** Fixed bugs removed once verified & regression-tested (keep it open-bugs-only, no historical log; log new defects or concise reusable pitfalls).
 3. **[MEMORY_MAP.md](MEMORY_MAP.md):** All newly discovered ROM routines, RAM addresses, and game-state values added with `[verified]` or `[hypothesis]`.
 4. **[README.md](../README.md):** Updated whenever a user-visible feature/patch is added, removed, or materially changed.
 5. **[DESIGN.md](DESIGN.md):** Completed items checked off; tuning parameters and rationale logged under **Decisions & Tuning Log**.

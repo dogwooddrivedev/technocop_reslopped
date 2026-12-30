@@ -59,9 +59,9 @@ PAN_MAX_SPEED = 12    # standing/crouched turn-around slide speed (12 px/tick = 
 # Vanilla far-left fallback when camera cannot scroll left any further ($02E6F0)
 VANILLA_LEFT_EDGE = 0x005A
 
-# Indoor $FF0024 safe horizontal row bounds (each floor row in $FF405A is $A0 bytes = 2560 px)
+# $FF0024 safe horizontal row bounds (each 80-col map row in $FF405A is $A0 bytes = 2560 px)
 INDOOR_MIN_SCROLL_X = 0x0010
-INDOOR_MAX_SCROLL_X = 0x08A0
+MAX_SCROLL_X = 0x08A0
 
 
 def apply(rom: RomImage) -> None:
@@ -115,10 +115,8 @@ def apply(rom: RomImage) -> None:
         bra.b   .clamp_and_store
 
     .walk_right:
-        /* Indoor right row-wrap guard */
-        tst.w   0x00FF25AC.l
-        beq.b   .calc_right
-        cmpi.w  #0x{INDOOR_MAX_SCROLL_X:04X}, 0x00FF0024.l
+        /* Universal right-edge guard (indoor & outdoor; widest outdoor Stage 11 maxes ~$0750) */
+        cmpi.w  #0x{MAX_SCROLL_X:04X}, 0x00FF0024.l
         bge.b   .done
     .calc_right:
         /* excess = (player_x + walk_speed) - TARGET_X_RIGHT */
@@ -225,10 +223,8 @@ def apply(rom: RomImage) -> None:
         jmp     0x0002E6F0.l
 
     .pan_right:
-        /* d0 < 0: scroll RIGHT so player_x moves left toward target */
-        tst.w   0x00FF25AC.l
-        beq.b   .pan_right_do
-        cmpi.w  #0x{INDOOR_MAX_SCROLL_X:04X}, 0x00FF0024.l
+        /* d0 < 0: scroll RIGHT so player_x moves left toward target (clamped at $08A0 everywhere) */
+        cmpi.w  #0x{MAX_SCROLL_X:04X}, 0x00FF0024.l
         bge.b   .pan_ret
     .pan_right_do:
         neg.w   d0
@@ -273,3 +269,8 @@ def apply(rom: RomImage) -> None:
     expected_exit_sub = bytes.fromhex("0479004000FF1764")  # 02AAD0: subi.w #$40, $ff1764.l
     rom.patch_jsr(0x02AAD0, exit_camera_shift, expected=expected_exit_sub[:6])
     rom.nop_range(0x02AAD6, 0x02AAD8, expected=expected_exit_sub[6:])
+
+    # 3b. Building-exit facing ($02AAD8: move.w #$1, $ff254c.l -> #$4 Left):
+    #     Face left toward the VMAX escape direction so the 60% look-ahead camera
+    #     smoothly frames the escape path instead of panning right away from the car.
+    rom.write_u16(0x02AADA, 0x0004, expected=0x0001)

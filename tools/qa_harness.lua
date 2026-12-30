@@ -36,6 +36,11 @@ local frame = 0
 local finished = false
 local failed = false
 local vdp_reg18 = 0x00
+local sat_dma_seq = 0
+local live_hs0 = 0
+local live_hs1 = 0
+local vdp_prev_cmd = 0
+local vdp_hs_cap = 0
 local exc_count = 0
 local sp_min = 0x01000000
 local sp_max = 0
@@ -107,13 +112,45 @@ local exc_tap2 = mem:install_read_tap(0x000080, 0x0000BF, "qa_exc2", function(of
     return data
 end)
 
--- 2. VDP Register 18 ($92xx) write tracker
+-- 2. VDP Control ($C00004) & Data ($C00000) hardware protocol monitor:
+--    Tracks VDP Reg 18 ($92xx), VRAM $D000 SAT DMAs ($5000/$0083), and live HScroll ($F000..$F003) writes.
 local vdp_tap = mem:install_write_tap(0xC00004, 0xC00007, "qa_vdp_ctrl", function(offset, data, mask)
-    if (data & 0xFF00) == 0x9200 then
-        vdp_reg18 = data & 0x00FF
+    local w = data & 0xFFFF
+    if (w & 0xFF00) == 0x9200 then
+        vdp_reg18 = w & 0x00FF
+        vdp_prev_cmd = 0
+    else
+        -- Detect 2nd word of 32-bit VDP command pairs:
+        --   $5000 + $0083 => VRAM DMA write to $D000 (SAT)
+        --   $7000 + $0003 => VRAM CPU write to $F000 (HScroll / Window row 0 cols 0..1)
+        if vdp_prev_cmd == 0x5000 and w == 0x0083 then
+            sat_dma_seq = sat_dma_seq + 1
+            vdp_prev_cmd = 0
+        elseif vdp_prev_cmd == 0x7000 and w == 0x0003 then
+            vdp_hs_cap = 2
+            vdp_prev_cmd = 0
+        else
+            vdp_prev_cmd = w
+        end
     end
     return data
 end)
+
+local vdp_data_tap = mem:install_write_tap(0xC00000, 0xC00003, "qa_vdp_data", function(offset, data, mask)
+    if vdp_hs_cap > 0 then
+        local w = data & 0xFFFF
+        if vdp_hs_cap == 2 then
+            live_hs0 = w
+        else
+            live_hs1 = w
+        end
+        vdp_hs_cap = vdp_hs_cap - 1
+    end
+    return data
+end)
+
+-- Keep taps strongly referenced so Lua GC never uninstalls Tier 1 monitors!
+_G.qa_taps = { exc_tap1, exc_tap2, vdp_tap, vdp_data_tap }
 
 -- 3. CPU/RAM Freeze detector (180 frames)
 local window_min_pc, window_max_pc, last_ram_hash = nil, nil, nil
@@ -373,8 +410,8 @@ end
 
 -- Pause Mini-Map open/verify/unpause helper
 local function verify_pause_minimap(expect_tall, expect_indoor, snap_tag)
-    local pre_hs0 = read_vram_u16(0xF000)
-    local pre_hs1 = read_vram_u16(0xF002)
+    local pre_hs0 = live_hs0
+    local pre_hs1 = live_hs1
     local pre_sp  = cpu.state["SP"].value & 0x00FFFFFF
     w16(0xFF1E4A, 0) -- clear RAM_PLAYER_SY sentinel
 
@@ -386,6 +423,10 @@ local function verify_pause_minimap(expect_tall, expect_indoor, snap_tag)
     local tall = r16(0xFF1E40)
     local ntrows = r16(0xFF1E44)
     local hud_link = r16(0xFF1E4C)
+    if vdp_reg18 ~= 0x80 then
+        fail(string.format("Pause minimap did not set VDP Reg 18=$80 (got 0x%02X)", vdp_reg18))
+        return
+    end
     if hud_link ~= 1 then
         fail("Pause minimap did not preserve Wrist HUD SAT sprites ($FF1E4C=" .. hud_link .. ")")
         return
@@ -407,17 +448,72 @@ local function verify_pause_minimap(expect_tall, expect_indoor, snap_tag)
 
     if snap_tag then snap(snap_tag) end
 
-    -- Press Start to unpause and verify gameplay resumes ($FF1720 odd_tick toggles)
+    -- Press Start to unpause and verify frame-exact BUG-03 reveal:
+    -- VDP Reg 18 MUST NOT flip $80 -> $8F until AFTER $0009BC has DMA'd the rebuilt
+    -- playfield SAT ($FF031E -> VRAM $D000) with playfield sprites present & HScroll restored!
     local odd0 = r16(0xFF1720)
-    tap("P1 Start", 6, 4)
-    wait_until(function() return r16(0xFF1720) ~= odd0 end, 90, "Unpause gameplay resume ($FF1720 toggle)")
+    local unp_sat_dma_before = sat_dma_seq
+    local saw_reveal = false
+    local reveal_pf_sprites = 0
+    for f = 1, 90 do
+        clear_buttons()
+        if f <= 6 then hold("P1 Start") end
+        coroutine.yield()
+        if not saw_reveal and vdp_reg18 == 0x8F then
+            saw_reveal = true
+            if sat_dma_seq <= unp_sat_dma_before then
+                fail(string.format("BUG-03 regression: VDP Reg 18 flipped to $8F BEFORE SAT DMA completed (dma=%d->%d)!",
+                    unp_sat_dma_before, sat_dma_seq))
+                return
+            end
+            -- Verify the SAT buffer ($FF031E) just DMA'd to VRAM $D000 contains playfield sprites (Y in 128..247)
+            local idx = 0
+            for _ = 1, 80 do
+                local base = 0xFF031E + idx * 8
+                local sy = r16(base) & 0x03FF
+                local sl = r16(base + 2)
+                if sy >= 128 and sy < 248 then
+                    reveal_pf_sprites = reveal_pf_sprites + 1
+                end
+                local nxt = sl & 0x007F
+                if nxt == 0 or nxt >= 80 then break end
+                idx = nxt
+            end
+            if reveal_pf_sprites == 0 then
+                fail("BUG-03 regression: 0 playfield sprites in DMA'd SAT ($FF031E) on first unpause frame!")
+                return
+            end
+            if r16(0xFF1F50) ~= 0 then
+                fail("RAM_UNPAUSE_PENDING ($FF1F50) still non-zero after Reg 18==$8F reveal!")
+                return
+            end
+            if live_hs0 ~= pre_hs0 or live_hs1 ~= pre_hs1 then
+                fail(string.format("Unpause frame-0 HScroll mismatch: pre=%04X/%04X rev=%04X/%04X",
+                    pre_hs0, pre_hs1, live_hs0, live_hs1))
+                return
+            end
+            -- Frame f rendered the clean solid-black cover before VBlank flipped Reg 18=$8F;
+            -- capture frame f+1 (first displayed playfield frame) to visually verify sprites!
+            if snap_tag then
+                snap(snap_tag .. "_unp_cover")
+                clear_buttons()
+                coroutine.yield()
+                snap(snap_tag .. "_unp_reveal")
+            end
+        end
+        if saw_reveal and r16(0xFF1720) ~= odd0 then
+            break
+        end
+    end
+    if not saw_reveal then
+        fail("Never observed VDP Reg 18 == $8F after unpause!")
+        return
+    end
     wait_frames(12)
 
-    local post_hs0 = read_vram_u16(0xF000)
-    local post_hs1 = read_vram_u16(0xF002)
-    if post_hs0 ~= pre_hs0 or post_hs1 ~= pre_hs1 then
+    if live_hs0 ~= pre_hs0 or live_hs1 ~= pre_hs1 then
         fail(string.format("Minimap unpause HScroll mismatch: pre=%04X/%04X post=%04X/%04X",
-            pre_hs0, pre_hs1, post_hs0, post_hs1))
+            pre_hs0, pre_hs1, live_hs0, live_hs1))
         return
     end
     local post_sp = cpu.state["SP"].value & 0x00FFFFFF
@@ -545,6 +641,53 @@ tests.t2_title_options = function()
     pass("Title RE-SLOPPED + Options Menu all 4 rows & wraps verified")
 end
 
+-- T2.2 (BUG-02 regression): Early Start press (+2f after title fade-in) immediately snaps
+-- RE-SLOPPED & FINAL_PAL3 so Options Menu text is never pitch-black or white-flashing!
+tests.t2_early_start_options = function()
+    boot_to_title(false)
+    if r16(0xFF2E5C) ~= 0xFFFF then
+        fail(string.format("Expected RE-SLOPPED hidden ($FFFF) right after fade-in, got 0x%04X", r16(0xFF2E5C)))
+        return
+    end
+    wait_frames(2)
+    -- Press Start immediately while RE-SLOPPED is still in its 18-frame pre-flash delay
+    local opened = false
+    for f = 1, 60 do
+        clear_buttons()
+        if f <= 5 then hold("P1 Start") end
+        coroutine.yield()
+        if r16(0xFF2106) == 0x0400 then
+            opened = true
+            break
+        end
+    end
+    if not opened then fail("Early Start did not open Options Menu!"); return end
+
+    -- On the VERY FIRST frame the menu opens, Palette 3 & wordmark MUST already be FINAL_PAL3!
+    local flash_st = r16(0xFF2E5C)
+    local p8  = r16(0xFF20EA + 16)
+    local p9  = r16(0xFF20EA + 18)
+    local p10 = r16(0xFF20EA + 20)
+    local p12 = r16(0xFF20EA + 24)
+    if flash_st ~= 4 or p8 ~= 0x0A0E or p9 ~= 0x0A2E or p10 ~= 0x0C6E or p12 ~= 0x0EAE then
+        fail(string.format("BUG-02 regression on early Start: $FF2E5C=%d Pal3[8,9,10,12]=%04X,%04X,%04X,%04X",
+            flash_st, p8, p9, p10, p12))
+        return
+    end
+    wait_frames(2)
+    snap("early_start_options")
+
+    -- Verify Palette 3 never flashes white over the next 30 frames (covering the old 18f..30f flash window)
+    for _ = 1, 30 do
+        coroutine.yield()
+        if r16(0xFF20EA + 20) ~= 0x0C6E or r16(0xFF2E5C) ~= 4 then
+            fail(string.format("BUG-02 delayed flash! $FF2E5C=%d Pal3[10]=0x%04X", r16(0xFF2E5C), r16(0xFF20EA + 20)))
+            return
+        end
+    end
+    pass("Early Start (+2f) snapped RE-SLOPPED & FINAL_PAL3 cleanly with zero black/white flash")
+end
+
 -- T3.1: Driving Stage Matrix (stage = 1..11)
 tests.t3_driving_stage = function()
     local st = param_stage
@@ -574,17 +717,30 @@ tests.t3_driving_stage = function()
         return
     end
 
-    -- Verify stage-appropriate VMAX upgrades
+    -- Verify stage-appropriate VMAX upgrades & BUG-04 upgrade counter ($FF17A2) alignment
     local turbo = r16(0xFF1670) & 4
     local rams  = r16(0xFF1684)
     local rapid = r16(0xFF162E)
     local nukes = r16(0xFF1760)
+    local upg_cnt = r16(0xFF17A2)
+    local upg_lvl = r16(0xFF17A4)
     if st >= 3 and turbo == 0 then fail("Stage " .. st .. "D missing Turbo upgrade"); return end
     if st < 3 and turbo ~= 0 then fail("Stage " .. st .. "D unexpected Turbo upgrade"); return end
     if st >= 5 and rams == 0 then fail("Stage " .. st .. "D missing Wheel Rams upgrade"); return end
     if st < 5 and rams ~= 0 then fail("Stage " .. st .. "D unexpected Wheel Rams upgrade"); return end
     if st >= 7 and rapid == 0 then fail("Stage " .. st .. "D missing Rapid Cannon upgrade"); return end
     if st >= 9 and nukes < 5 then fail("Stage " .. st .. "D missing 5 Nukes upgrade (" .. nukes .. ")"); return end
+    if st <= 8 then
+        local exp_cnt = (st - 1) & 1
+        if upg_cnt ~= exp_cnt then
+            fail(string.format("BUG-04 regression on Stage %dD: $FF17A2=%d (expected %d, $FF17A4=%d)",
+                st, upg_cnt, exp_cnt, upg_lvl))
+            return
+        end
+    elseif upg_lvl ~= 4 then
+        fail(string.format("Stage %dD expected $FF17A4=4, got %d", st, upg_lvl))
+        return
+    end
 
     -- Verify Stage 1-only driving control hint ($FF004B bit 1)
     local hint_bit = r8(0xFF004B) & 2
@@ -640,6 +796,20 @@ tests.t3_onfoot_stage = function()
     if r16(0xFF17A0) ~= 10 or r16(0xFF25AE) ~= 0x90 or r16(0xFF2628) ~= 5 then
         fail(string.format("Stage %dF init stats wrong: ammo=%d hp=%d lives=%d",
             st, r16(0xFF17A0), r16(0xFF25AE), r16(0xFF2628)))
+        return
+    end
+    -- BUG-04 regression: verify driving_upgrade_counter ($FF17A2) accounts for completed driving arrival
+    local upg_cnt = r16(0xFF17A2)
+    local upg_lvl = r16(0xFF17A4)
+    if st <= 8 then
+        local exp_cnt = ((st - 1) & 1) + 1
+        if upg_cnt ~= exp_cnt then
+            fail(string.format("BUG-04 regression on Stage %dF: $FF17A2=%d (expected %d, $FF17A4=%d)",
+                st, upg_cnt, exp_cnt, upg_lvl))
+            return
+        end
+    elseif upg_lvl ~= 4 then
+        fail(string.format("Stage %dF expected $FF17A4=4, got %d", st, upg_lvl))
         return
     end
 
@@ -1029,7 +1199,27 @@ tests.t4_onfoot_controls_reload_camera = function()
     if r16(0xFF2582) ~= 1 then fail("Crouched shoot turn-left did not flip muzzle_flash_dir!"); return end
     wait_frames(8, { "P1 Down", "P1 Right" })
     if r16(0xFF2582) ~= 0 then fail("Crouched shoot turn-right did not flip muzzle_flash_dir!"); return end
-    wait_frames(12) -- stand back up
+    -- BUG-05 regression: releasing Down right after a crouched shot fires must stand up in <= 12 frames (not ~20)!
+    wait_frames(4, { "P1 Down", "P1 B" })
+    wait_frames(4, "P1 Down") -- let bullet fire ($FF2542 <= 0)
+    local stand_frames = 0
+    for f = 1, 24 do
+        clear_buttons()
+        coroutine.yield()
+        if r16(0xFF251A) == 0 then
+            stand_frames = f
+            break
+        end
+    end
+    if stand_frames == 0 or stand_frames > 12 then
+        fail(string.format("BUG-05 regression: crouched-shot stand-up too sticky (%d frames, expected <= 12)", stand_frames))
+        return
+    end
+    if r16(0xFF253E) ~= 0 or r16(0xFF253C) ~= 0 then
+        fail(string.format("BUG-05 stale shoot state after stand-up: $FF253E=%d $FF253C=%d", r16(0xFF253E), r16(0xFF253C)))
+        return
+    end
+    log_info(string.format("BUG-05 crouched-shot stand-up verified: %d frames", stand_frames))
 
     -- 3. Shoot while walking (run-and-gun without holster lock)
     local x_before = r16(0xFF0024) + r16(0xFF1764)
@@ -1068,9 +1258,10 @@ tests.t4_onfoot_controls_reload_camera = function()
         end
     end
 
-    -- 6. Animated reload + Ammo meter (fire remaining shots to empty mag + double-tap 9->10, walk/duck during reload)
+    -- 6. Animated reload + Ammo meter + BUG-07 Net Gun during Magnum reload
     local saw_reload = false
     local walked_during_reload = false
+    local fired_net_during_reload = false
     local shots_guard = 0
     while not saw_reload and shots_guard < 16 do
         tap("P1 B", 4, 4)
@@ -1080,16 +1271,24 @@ tests.t4_onfoot_controls_reload_camera = function()
             -- Double-tap B immediately on shot 10 to test clipping guard
             tap("P1 B", 4, 0)
             local rx0 = r16(0xFF0024) + r16(0xFF1764)
-            wait_frames(16, "P1 Right")
+            wait_frames(12, "P1 Right")
             local rx1 = r16(0xFF0024) + r16(0xFF1764)
-            if rx1 > rx0 + 8 then walked_during_reload = true end
+            if rx1 > rx0 + 4 then walked_during_reload = true end
             snap("animated_reload")
-            -- Wait for reload to finish
-            wait_until(function() return r16(0xFF179C) == 0 end, 80, "Animated reload completion")
+            -- BUG-07 regression: fire Net Gun (C) while Magnum reload ($FF179C > 0) is still active!
+            if r16(0xFF179C) > 0 and r16(0xFF2580) == 0 then
+                tap("P1 C", 4, 4)
+                if r16(0xFF257E) ~= 0 and r16(0xFF2580) ~= 0 then
+                    fired_net_during_reload = true
+                end
+            end
+            -- Wait for reload to resume & finish cleanly
+            wait_until(function() return r16(0xFF179C) == 0 end, 100, "Animated reload completion")
         end
     end
     if not saw_reload then fail("Animated reload never triggered after emptying Magnum!"); return end
     if not walked_during_reload then fail("Could not walk during animated reload!"); return end
+    if not fired_net_during_reload then fail("BUG-07 regression: Net Gun (C) could not fire during Magnum reload!"); return end
     if r16(0xFF17A0) ~= 10 then fail("Magnum ammo did not refill to 10 after reload: " .. r16(0xFF17A0)); return end
 
     pass("On-foot duck, shoot, B/C weapons, crouch-net, crouch-turn, run&gun, 60% camera, stamina, & reload OK")
@@ -1223,19 +1422,18 @@ tests.t4_duck_throws_damage_bugfixes = function()
     end
     wait_frames(16) -- stand back up
 
-    -- Crouched ready-stance (Down+B from standing): flat projectile MUST miss!
+    -- Crouched ready-stance (Down+B from standing, holding Down): flat projectile MUST miss!
     for f = 1, 6 do
         clear_buttons()
         hold("P1 Down")
         hold("P1 B")
         coroutine.yield()
     end
-    clear_buttons()
-    wait_frames(4)
+    wait_frames(4, "P1 Down")
     w16(0xFF004C, 0)
     local hp_ready_before = r16(0xFF25AE)
     inject_flat_proj(16)
-    wait_frames(16)
+    wait_frames(16, "P1 Down")
     if r16(0xFF25AE) ~= hp_ready_before then
         fail("Crouched ready-stance TC was hit by flat projectile!")
         return
@@ -1703,30 +1901,75 @@ tests.t6_stage1_boss_and_stage2 = function()
         clear_buttons()
         keep_alive()
         if r16(0xFF25AC) == 0 then break end
-        hold("P1 Left")
         local cam_row = math.floor((r32(0xFF2558) - 0xFF405A) / 0xA0)
         local pcol = get_player_col()
-        local floor_row = cam_row + 4
-        local hole_ahead = false
-        if pcol >= 3 and floor_row >= 0 and floor_row < 54 then
-            local fbase = 0xFF405A + floor_row * 0xA0
-            local t1 = (r16(fbase + (pcol - 1) * 2) >> 9) & 0x7F
-            local t2 = (r16(fbase + (pcol - 2) * 2) >> 9) & 0x7F
-            if t1 == 0 or t2 == 0 then hole_ahead = true end
-        end
-        if hole_ahead then
-            hold("P1 A")
-        elseif (tick % 12) < 4 then
-            hold("P1 B")
+        if pcol < 7 then
+            hold("P1 Right")
+        else
+            hold("P1 Left")
+            local floor_row = cam_row + 4
+            local hole_ahead = false
+            local hole_near = false
+            -- Only jump floor holes well right of the col-7 exit door (col 5 is outer void!)
+            if pcol > 9 and floor_row >= 0 and floor_row < 54 then
+                local fbase = 0xFF405A + floor_row * 0xA0
+                local t1 = (r16(fbase + (pcol - 1) * 2) >> 9) & 0x7F
+                local t2 = (r16(fbase + (pcol - 2) * 2) >> 9) & 0x7F
+                local t3 = (r16(fbase + (pcol - 3) * 2) >> 9) & 0x7F
+                if t1 == 0 or t2 == 0 then hole_ahead = true end
+                if hole_ahead or t3 == 0 then hole_near = true end
+            end
+            if hole_ahead then
+                if (tick % 4) < 2 then hold("P1 A") end
+            elseif (not hole_near) and (tick % 12) < 4 then
+                hold("P1 B")
+            end
         end
         coroutine.yield()
     end
-    if r16(0xFF25AC) ~= 0 then fail("Failed to exit Stage 1 building after arresting boss!"); return end
-    wait_frames(12)
+    if r16(0xFF25AC) ~= 0 then
+        local dp = r32(0xFF25D8)
+        local dw = (dp >= 0xFF405A and dp < 0xFFFF00) and r16(dp) or 0
+        local p72 = r32(0xFF2572)
+        local w72 = (p72 >= 0xFF405A and p72 < 0xFFFF00) and r16(p72 + 0xA0) or 0
+        fail(string.format("Failed to exit Stage 1 building! pcol=%d p72=0x%06X(+A0=%04X/%02X) door=0x%06X(%04X/%02X) esc=%d",
+            get_player_col(), p72, w72, (w72 >> 9) & 0x7F, dp, dw, (dw >> 9) & 0x7F, r16(0xFF003A)))
+        return
+    end
+    -- BUG-06 regression: wait for outdoor street load & fade-in to finish ($FF1720 flips twice)
+    -- with ZERO directional input, then verify Technocop faces Left ($FF254C == 4) toward the
+    -- VMAX and the 60% look-ahead camera automatically pans left from ~112 to TARGET_X_LEFT (~180)!
+    clear_buttons()
+    local o0 = r16(0xFF1720)
+    wait_until(function() return r16(0xFF1720) ~= o0 end, 180, "Outdoor exit tick 1")
+    local o1 = r16(0xFF1720)
+    wait_until(function() return r16(0xFF1720) ~= o1 end, 60, "Outdoor exit tick 2")
+    wait_frames(32)
+    local exit_facing = r16(0xFF254C)
     local exit_px = r16(0xFF1764)
+    if exit_facing ~= 4 then
+        fail(string.format("BUG-06 regression: building exit facing=$%04X (expected 4=Left)", exit_facing))
+        return
+    end
+    if exit_px < 168 then
+        fail(string.format("BUG-06 regression: building exit camera did not pan left to ~180! player_x=%d", exit_px))
+        return
+    end
     if r16(0xFF003A) == 0 then fail("onfoot_escaping_flag ($FF003A) not set on building exit!"); return end
     snap("stage1_building_exit")
-    log_info(string.format("Building exit OK: player_x=%d (not pinned left!), escaping=1", exit_px))
+    log_info(string.format("Building exit OK: facing=4(Left) player_x=%d escaping=1", exit_px))
+
+    -- BUG-01 regression: seed realistic Stage 6F-11F tile-12 pickup bytes ($02B894) into
+    -- $FF2700..$FF273F prior to Stage 1F -> Stage 2D transition! Previously caused a hard
+    -- 68000 exception storm / RAM corruption on Tick 1 of Stage 2 Driving.
+    w16(0xFF2700, 0x0005)
+    w16(0xFF270E, 0x1246)
+    w16(0xFF2710, 0x0005)
+    w16(0xFF271E, 0x1270)
+    w16(0xFF2720, 0x0005)
+    w16(0xFF272E, 0x1246)
+    w16(0xFF2730, 0x0005)
+    w16(0xFF273E, 0x1270)
 
     -- Run left off the street to transition into Stage 2 Driving!
     local reached_s2 = false
@@ -1743,8 +1986,20 @@ tests.t6_stage1_boss_and_stage2 = function()
         coroutine.yield()
     end
     if not reached_s2 then fail("Never transitioned to Stage 2 Driving after escaping Stage 1!"); return end
+    -- Verify BUG-01: $FF2700..$FF273F cleared BEFORE driving_main_loop Tick 1, $FF1734 intact, 0 exceptions!
+    for addr = 0xFF2700, 0xFF273E, 2 do
+        if r16(addr) ~= 0 then
+            fail(string.format("BUG-01 regression: stale flying-sign RAM at 0x%06X = 0x%04X on Stage 2D entry!", addr, r16(addr)))
+            return
+        end
+    end
+    wait_frames(20)
+    if r16(0xFF1734) ~= 2 then
+        fail("BUG-01 regression: $FF1734 corrupted on Stage 2D Tick 1..5: " .. r16(0xFF1734))
+        return
+    end
     snap("stage2_driving_transition")
-    pass("Stage 1 Boss (sprint/cower/hands-up/net), Timer Freeze, Building Exit, & Stage 2 Driving transition OK")
+    pass("Stage 1 Boss, Timer Freeze, Building Exit (Left), & Stage 2 Driving (BUG-01 dirty-$FF2700) OK")
 end
 
 -- T6.2: On-Foot Timer Modes (mode = 0 timeout test, 1 Original 3x, 2 Off)

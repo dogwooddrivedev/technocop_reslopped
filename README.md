@@ -24,7 +24,7 @@ I used Gemini *heavily* in creating this patch. The fun for me was identifying w
 - **Hold to Crouch** - Hold Down to crouch, release to stand immediately.
 - **Animated Magnum Reload** (default) / **No Magnum Reload** (optional) - Replaces invisible reload delay with animation and sound effect. Optionally set to no reload.
 - **Magnum Ammo Meter** - Repurposes the unused stamina meter to show remaining Magnum ammo.
-- **Dedicated Weapon Buttons & Net Improvements** - Maps **B** directly to Magnum and **C** directly to Net/Snare Gun. Allows firing the Net Gun while crouched. Removes the 2-second post-net reload lockout. Replaces the Net Gun's original muzzle flash + gunshot SFX with its own sound.
+- **Dedicated Weapon Buttons & Net Improvements** - Maps **B** directly to Magnum and **C** directly to Net/Snare Gun. Allows firing the Net Gun while crouched or during Magnum reload. Removes the 2-second post-net reload lockout. Replaces the Net Gun's original muzzle flash + gunshot SFX with its own sound.
 - **Duck Under Thrown Objects** - Ducking now consistently avoids damage from thrown objects and gun shots. They are now sail cleanly over Technocop's head when crouched.
 - **On-foot Damage Feedback** - Adds slight knockback and invulnerability on non-lethal on-foot hits. Makes it clear you got hit.
 - **Boss Behavior** - Some bosses just stood there and let you kill them. Now they at least show some emotion about it.

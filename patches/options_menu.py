@@ -571,8 +571,14 @@ def apply(rom: RomImage) -> None:
         tbl_addrs[k] = addr
 
     # Read current title-loop tick target at $0337D4 (points to title_reslopped's flash_tick_cave
-    # if enabled, or vanilla $025072 otherwise) so RE-SLOPPED finishes flashing cleanly.
+    # if enabled, or vanilla $025072 otherwise) so title audio stays live while the menu is open.
     title_tick_target = struct.unpack_from(">I", rom.data, 0x0337D4)[0]
+    snap_wordmark_fn = getattr(rom, "title_reslopped_snap_fn", None)
+    snap_wordmark_asm = (
+        f"        jsr     0x{snap_wordmark_fn:08X}.l\n"
+        if snap_wordmark_fn is not None
+        else ""
+    )
 
     def row_cmd(r: int) -> int:
         return _vdp_vram_write_cmd(0xC000 + (r * 64 + BOX_COL) * 2)
@@ -594,10 +600,11 @@ def apply(rom: RomImage) -> None:
         move.w  d0, 0x{RAM_MENU_PREV_DPAD:08X}.l
         move.w  #1, 0x{RAM_MENU_DIRTY:08X}.l
 
-        /* Sync to VBlank, set Palette 3 idx 14 = $0400 (navy bg) in CRAM + staging,
-           upload overlay tiles to VRAM $A000, and draw static frame rows */
+        /* Sync to VBlank, snap RE-SLOPPED wordmark & FINAL_PAL3 immediately if opened
+           before the title flash settled, ensure Palette 3 idx 14 = $0400 (navy bg) in
+           CRAM + staging, upload overlay tiles to VRAM $A000, and draw static frame rows */
         bsr.w   .wait_vblank
-        move.w  #0x0400, 0x00FF2106.l
+{snap_wordmark_asm}        move.w  #0x0400, 0x00FF2106.l
         move.w  #0x8F02, 0x00C00004.l
         move.l  #0xC07C0000, 0x00C00004.l
         move.w  #0x0400, 0x00C00000.l
@@ -902,9 +909,11 @@ def apply(rom: RomImage) -> None:
         addi.l  #0x00032652, d2
         move.l  d2, 0x00FF17AC.l
 
-        /* Grant stage-appropriate VMAX driving upgrades for Stage 3+ */
+        /* Grant stage-appropriate VMAX driving upgrades for Stage 3+ and align $FF17A2
+           (vanilla increments $FF17A2 at $027B24 during driving arrival, so 1F/2D/3F/4D/
+            5F/6D/7F/8D have $FF17A2 = 1 and 2F/4F/6F/8F have $FF17A2 = 2). */
         cmpi.w  #2, d1
-        blt.b   .upg_done
+        blt.b   .upg_rem
         ori.w   #4, 0x00FF1670.l        /* Stage 3+: Dual Stage Turbo */
         move.w  #1, 0x00FF17A4.l
         cmpi.w  #4, d1
@@ -923,6 +932,7 @@ def apply(rom: RomImage) -> None:
     .upg_rem:
         move.w  d1, d2
         andi.w  #1, d2
+        add.w   d0, d2                  /* +1 if starting on-foot (driving arrival already done) */
         move.w  d2, 0x00FF17A2.l        /* keep next upgrade schedule aligned */
     .upg_done:
 

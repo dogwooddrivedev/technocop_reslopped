@@ -300,3 +300,42 @@ def apply(rom: RomImage) -> None:
         flash_tick_cave,
         expected=bytes([0x4E, 0xB9, 0x00, 0x02, 0x50, 0x72]),
     )
+
+    # 6. Register-safe helper exposed for downstream title overlays (options_menu.py):
+    #    If the player opens the Options Menu before RE-SLOPPED finishes flashing in
+    #    ($FF2E5C != 4), immediately snap the 4 wordmark sprites on-screen via $0009BC
+    #    and load full FINAL_PAL3 into CRAM $C0600000 + $FF20EA staging so Palette 3
+    #    menu highlights never render black or flash white.
+    snap_wordmark_cave = rom.alloc_asm(f"""
+        cmpi.w  #4, 0x00FF2E5C.l
+        beq.s   .snap_done
+
+        movem.l d0-d7/a0-a6, -(sp)
+        tst.w   0x00FF2E5C.l
+        bpl.s   .snap_pal
+        movea.l 0x00FF1606.l, a0
+        suba.w  #32, a0
+        move.w  #0x{spr_y:04X}, (a0)
+        move.w  #0x{spr_y:04X}, 8(a0)
+        move.w  #0x{spr_y:04X}, 16(a0)
+        move.w  #0x{spr_y:04X}, 24(a0)
+        jsr     0x0009BC.l
+
+    .snap_pal:
+        move.w  #4, 0x00FF2E5C.l
+        lea.l   0x{pal_table_addr + 4 * 32:08X}.l, a0
+        lea.l   0x00FF20EA.l, a1
+        move.w  #0x8F02, 0x00C00004.l
+        move.l  #0xC0600000, 0x00C00004.l
+        moveq   #15, d2
+    .snap_pal_loop:
+        move.w  (a0)+, d0
+        move.w  d0, (a1)+
+        move.w  d0, 0x00C00000.l
+        dbra    d2, .snap_pal_loop
+        movem.l (sp)+, d0-d7/a0-a6
+
+    .snap_done:
+        rts
+    """)
+    rom.title_reslopped_snap_fn = snap_wordmark_cave  # type: ignore[attr-defined]

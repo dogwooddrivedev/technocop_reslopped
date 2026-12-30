@@ -124,9 +124,7 @@ def apply(rom: RomImage) -> None:
     .want_net:
         tst.w   0x00FF2542.l
         bgt.s   .ignore
-{crouch_net_guard}        tst.w   0x00FF179C.l
-        bne.s   .ignore
-        tst.w   0x00FF2580.l
+{crouch_net_guard}        tst.w   0x00FF2580.l
         bne.s   .ignore
         tst.w   0x00FF179E.l
         beq.s   .ignore
@@ -157,6 +155,22 @@ def apply(rom: RomImage) -> None:
                 "4A7900FF251A670000184A7900FF257E6700000E33FC000100FF251C6000FA1C"
             ),
         )
+
+    # 2c. Gate vanilla's $02F098 reload lockout (`tst.w $ff179c; bne $2eaa8`) on Magnum only
+    #     so the independent Net Gun (`$FF257E != 0`) can still fire during Magnum reload!
+    cave_reload_gate = rom.alloc_asm("""
+        tst.w   0x00FF257E.l
+        bne.s   .allow_net
+        tst.w   0x00FF179C.l
+        beq.s   .allow_magnum
+        jmp     0x0002EAA8.l
+    .allow_magnum:
+        jmp     0x0002F0E0.l
+    .allow_net:
+        jmp     0x0002F0AC.l
+    """)
+    rom.patch_jmp(0x02F098, cave_reload_gate, expected=bytes.fromhex("4A7900FF179C"))
+    rom.nop_range(0x02F09E, 0x02F0A2, expected=bytes.fromhex("6600FA08"))
 
     # 3. Remove 2.0s post-net "RELOADING" lockout ($02F0C0..$02F0D3), keeping $FF2580 guard
     if REMOVE_NET_LOCKOUT:

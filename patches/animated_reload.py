@@ -286,7 +286,7 @@ def apply(rom: RomImage) -> None:
         tst.w   0x00FF2540.l
         bne.w   .done
         tst.w   0x00FF2542.l
-        bne.w   .done
+        bgt.w   .done
         tst.w   0x00FF258C.l
         bne.w   .done
 
@@ -358,7 +358,7 @@ def apply(rom: RomImage) -> None:
         cmpi.w  #10, 0x00FF179C.l
         bgt.w   .ret
         tst.w   0x00FF2542.l
-        bne.w   .ret
+        bgt.w   .ret
 
         /* Skip if player is hidden (d1 == 0 && d2 == 0) or in a locked state */
         tst.w   d1

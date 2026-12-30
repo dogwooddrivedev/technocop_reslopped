@@ -35,7 +35,9 @@ Patched behavior:
      blocking or spinning out the VMAX.
   4. Hooks $033270 (after $027EC8 road/car draw, before $028CE0 banners/HUD) to update &
      render all active flying signs/motorcycles in front of the VMAX and road.
-  5. Hooks $028D58 (driving_mission_init) to clear $FF2700..$FF273F on each driving stage.
+  5. Hooks $0255C4 (driving_init, before driving_main_loop $033188) to clear $FF2700..$FF273F
+     on every driving stage so stale on-foot pickup pool bytes ($FF26F4..$FF2793) never survive
+     into Driving Tick 1, plus a defensive sprite_id bounds guard in draw_signs_cave.
 """
 
 from __future__ import annotations
@@ -392,17 +394,19 @@ def apply(rom: RomImage) -> None:
     # Update $033172: move.l #$00007D24, $ff0084.l -> move.l #new_tbl_addr, $ff0084.l
     rom.write_u32(0x033174, new_tbl_addr, expected=0x00007D24)
 
-    # 4. Hook driving_mission_init ($028D58: clr.w $ff1798.l) to clear flying-sign slots
+    # 4. Hook driving_init ($0255C4: clr.w $ff0032.l, reached via $0330B4/$0254B0 BEFORE
+    #    driving_main_loop $033188 begins) to clear $FF2700..$FF273F (which overlaps the
+    #    on-foot pickup pool $FF26F4..$FF2793). $0255CA/$0255D0 immediately reload a0/d7.
     clear_signs_cave = rom.alloc_asm(f"""
-        clr.w   0x00FF1798.l
-        lea     0x{FLYING_SIGN_RAM:08X}.l, a1
-        moveq   #{MAX_FLYING_SIGNS * SLOT_SIZE // 4 - 1}, d1
+        clr.w   0x00FF0032.l
+        lea     0x{FLYING_SIGN_RAM:08X}.l, a0
+        moveq   #{MAX_FLYING_SIGNS * SLOT_SIZE // 4 - 1}, d7
     .clr_loop:
-        clr.l   (a1)+
-        dbra    d1, .clr_loop
+        clr.l   (a0)+
+        dbra    d7, .clr_loop
         rts
     """)
-    rom.patch_jsr(0x028D58, clear_signs_cave, expected=bytes.fromhex("427900FF1798"))
+    rom.patch_jsr(0x0255C4, clear_signs_cave, expected=bytes.fromhex("427900FF0032"))
 
     # 5. Hook roadside collision hit handler at $026F20
     # Vanilla at $026F20:
@@ -709,6 +713,12 @@ def apply(rom: RomImage) -> None:
         andi.w  #7, d1
         add.w   d1, d0
         add.w   14(a3), d0              /* sprite_id = sprite_base + scale*8 + angle */
+
+        /* Defensive bounds guard: only allow custom flying sprite IDs ($00FD..$013C) */
+        cmpi.w  #{SIGN_SPRITE_BASE}, d0
+        blo.w   .kill_slot
+        cmpi.w  #{MOTO_SPRITE_BASE + 32}, d0
+        bhs.w   .kill_slot
 
         /* Look up metasprite (w, h) to center it at (x, y) */
         movea.l 0x00FF0084.l, a2

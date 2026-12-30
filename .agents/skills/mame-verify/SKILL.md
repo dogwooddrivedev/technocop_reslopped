@@ -82,6 +82,9 @@ Valid `button` names on port `:ctrl1:mdpad:PAD`:
 - **P1 Joypad port:** `manager.machine.ioport.ports[":ctrl1:mdpad:PAD"]`
 - **Clean exit:** `manager.machine:exit()`
 - **Always pass** `-seconds_to_run <N>` as a safety timeout when running with `-video none`.
+- **Memory/VDP Tap Gotchas (Verified on MAME 0.289):**
+  - Always store tap handles returned by `mem:install_read_tap` / `mem:install_write_tap` in a global table (e.g. `_G.qa_taps = { ... }`) — unreferenced local handles can be garbage-collected by Lua, silently uninstalling the tap!
+  - `vdp.spaces["videoram"]` on `:gen_vdp` (`sega315_5313`) only exposes the 16 KB SMS-mode address window (`address_mask = 0x3FFF`), NOT Genesis 64 KB VRAM (`$D000`/`$F000`). To verify Genesis VDP state (Reg 18 `$92xx`, SAT `$D000` DMA `$5000/$0083`, or HScroll `$F000..$F003` writes), tap `$C00004` + `$C00000` writes and cross-check RAM SAT buffer B (`$FF031E`).
 
 ## When Writing Custom One-Off MAME Lua Probes
 For deeper reverse engineering (e.g., logging RAM diffs between frames or setting memory tap/watch hooks), put temporary scripts in `/tmp/` or scratch space, run MAME with `-cfg_directory /tmp/mame_technocop_cfg -nvram_directory /tmp/mame_technocop_nvram` (never touch the user's interactive `cfg/`/`nvram/` in the repo root), and record any confirmed RAM/ROM findings into `docs/MEMORY_MAP.md`.

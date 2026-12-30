@@ -10,13 +10,13 @@
 
 ## Summary Checklist
 
-- [ ] **BUG-01 (CRITICAL):** Stage 2+ Driving Tick-1 RAM corruption / crash (`smashable_roadside_signs.py`)
-- [ ] **BUG-02 (HIGH):** Options Menu text renders pitch-black then flashes white on early title Start press (`options_menu.py` + `title_reslopped.py`)
-- [ ] **BUG-03 (MEDIUM):** 1-frame playfield sprite vanish on every on-foot unpause (`pause_minimap.py`)
-- [ ] **BUG-04 (MEDIUM):** Options Menu Level Select `2D` and all `#F` (`1F`–`8F`) stages delay car upgrades by 1 stage (`options_menu.py`)
-- [ ] **BUG-05 (LOW / POLISH):** Crouched-shot release stickiness (~350 ms) (`snappy_hold_duck.py` + `shoot_while_walking.py`)
-- [ ] **BUG-06 (LOW / POLISH):** Outdoor right-edge `.pan_right` missing `$08A0` clamp & building-exit facing pans right (`tighter_scroll_deadzone.py`)
-- [ ] **BUG-07 (LOW / POLISH):** Minor polish & cleanup items (`dedicated_weapon_buttons.py`, `realtime_mission_timer.py`)
+- [x] **BUG-01 (CRITICAL):** Stage 2+ Driving Tick-1 RAM corruption / crash (`smashable_roadside_signs.py`) — **Fixed 2026-12-29**
+- [x] **BUG-02 (HIGH):** Options Menu text renders pitch-black then flashes white on early title Start press (`options_menu.py` + `title_reslopped.py`) — **Fixed 2026-12-29**
+- [x] **BUG-03 (MEDIUM):** 1-frame playfield sprite vanish on every on-foot unpause (`pause_minimap.py`) — **Fixed 2026-12-29**
+- [x] **BUG-04 (MEDIUM):** Options Menu Level Select `2D` and all `#F` (`1F`–`8F`) stages delay car upgrades by 1 stage (`options_menu.py`) — **Fixed 2026-12-29**
+- [x] **BUG-05 (LOW / POLISH):** Crouched-shot release stickiness (~350 ms) (`snappy_hold_duck.py` + `shoot_while_walking.py`) — **Fixed 2026-12-29**
+- [x] **BUG-06 (LOW / POLISH):** Outdoor right-edge `.pan_right` missing `$08A0` clamp & building-exit facing pans right (`tighter_scroll_deadzone.py`) — **Fixed 2026-12-29**
+- [x] **BUG-07 (LOW / POLISH):** Minor polish & cleanup items (`dedicated_weapon_buttons.py`, `realtime_mission_timer.py`) — **Fixed 2026-12-29**
 
 ---
 
@@ -24,8 +24,8 @@
 
 ### BUG-01 — Stage 2+ Driving Tick-1 RAM Corruption / Crash
 - **Severity:** CRITICAL
-- **Status:** `[ ] Open`
-- **Affected Files:** `patches/smashable_roadside_signs.py` (lines 67, 395–405, 679–779)
+- **Status:** `[x] Fixed (2026-12-29)` — Moved `clear_signs_cave` to `driving_init` (`$0255C4`) using `a0`/`d7` so `$FF2700..$FF273F` is cleared before `driving_main_loop` Tick 1, added unsigned `[$00FD..$013C]` sprite-ID bounds guard in `draw_signs_cave`, and added dirty-`$FF2700` Stage 1F→2D regression assertion in `tools/qa_harness.lua` (`t6_stage1_boss_and_stage2`).
+- **Affected Files:** `patches/smashable_roadside_signs.py`
 - **ROM / RAM Addresses:** `$FF2700..$FF273F` (`FLYING_SIGN_RAM`), `$FF26F4..$FF2793` (on-foot pickup pool), `$02B838..$02B8C4`, `$031216`, `$0330B4` (`$0254B0` → `$02552E` `driving_init`), `$0255C4`, `$028CE0` / `$028D58`, `$033270`, `$FF0084`, `$FF0DD2`
 - **Root Cause:**
   1. `FLYING_SIGN_RAM` (`$FF2700..$FF273F`) overlaps the vanilla 10-slot on-foot pickup/item pool (`$FF26F4..$FF2793`, 16 bytes/slot, populated by `$02B838`/`$02B894..$02B8BE` from the 8-entry 6-byte descriptor table at `$031216`). Pickup entry `7` (tile type `12`, `$031240`) writes `+$0C = $0005` into `$FF2700` (slot 0), `$FF2710` (slot 1), `$FF2720` (slot 2), or `$FF2730` (slot 3), while any pickup in the adjacent slot writes its `$000312xx` animation-table pointer's low word (`$1246..$1270`) into `+$0A` (`$FF270E`, `$FF271E`, `$FF272E`, `$FF273E` — matching flying-slot `14(a3)` `sprite_base`). Decoding all 22 `$FF405A` object maps confirms tile type `12` (`d0 = 7`) **organically spawns in Stages 6F, 7F, 8F, 9F, 10F, and 11F** (Stages 1F–5F only contain `d0 = 0..6`, which write `$0000` to `+$0C`, explaining why QA's Stage 1F→2D test did not catch it organically).
@@ -43,8 +43,8 @@
 
 ### BUG-02 — Options Menu Text Pitch-Black Then Flashes White on Early Title Start Press
 - **Severity:** HIGH
-- **Status:** `[ ] Open`
-- **Affected Files:** `patches/options_menu.py` (lines 98–105, 599–636) and `patches/title_reslopped.py` (lines 229–296)
+- **Status:** `[x] Fixed (2026-12-29)` — Exposed register-safe `rom.title_reslopped_snap_fn` in `title_reslopped.py` and called it on VBlank inside `options_menu.py` open so early Start snaps the 4 wordmark sprites + `FINAL_PAL3` immediately (`$FF2E5C = 4`); added permanent `t2_2_early_start_options` test in `tools/qa_suite.py`/`tools/qa_harness.lua`.
+- **Affected Files:** `patches/options_menu.py` and `patches/title_reslopped.py`
 - **ROM / RAM Addresses:** `$0337CC`, `$0337D2`, `$0337E4`, `$FF20EA..$FF2109` (Palette 3 staging), CRAM `$C0600000`, `$FF2E5A`, `$FF2E5C`, `$FF1606`
 - **Root Cause:**
   1. `options_menu.py` renders `>START`, selected values (`ADJUSTED`, `AUTOMATIC`, `1D`), and underlines using **Palette 3** indices `8, 9, 10, 12`, assuming `title_reslopped.py` has already finished its `18`-frame (`0.30s`) delay + 5-step flash and loaded `FINAL_PAL3`.
@@ -59,8 +59,8 @@
 
 ### BUG-03 — 1-Frame Playfield Sprite Vanish on Every On-Foot Unpause
 - **Severity:** MEDIUM
-- **Status:** `[ ] Open`
-- **Affected Files:** `patches/pause_minimap.py` (lines 1113–1144)
+- **Status:** `[x] Fixed (2026-12-29)` — Implemented two-phase atomic unpause in `pause_minimap.py`: VBlank #A hides diamond + fills Window rows 1..13 with solid black `$A580` (VRAM `$B000`) + sets `RAM_UNPAUSE_PENDING` (`$FF1F50 = 1`); `$030336` skips HScroll write while covered; `$03039A` (after `$0009BC` SAT DMA) waits for a clean VBlank if needed and atomically restores Palette 1 + live HScroll (`$FF007E`) + `VDP Reg 18 = $8F` (with cleanup guards on `$02AA16`/`$02AC94`). Verified visually (`unp_cover` -> `unp_reveal`) and via hardware VDP protocol assertions across all 22 pauses in `verify_pause_minimap` (`tools/qa_harness.lua`).
+- **Affected Files:** `patches/pause_minimap.py`
 - **ROM / RAM Addresses:** `$033450`, `$0334D8`, `$03032A..$03039A` (`$0009BC` SAT DMA), VDP Reg 18 (`$9280` / `$928F`), VRAM `$D000` (SAT), `$F000..$F003` (HScroll)
 - **Root Cause:**
   - On `.unpause`, `pause_minimap.py` waits for VBlank #A, hides all playfield sprites via `SAT[0]` (leaving only Wrist HUD sprites linked), restores Palette 1 and HScroll, and immediately switches `VDP Reg 18 = $8F` before jumping to `$0334D8`.
@@ -80,8 +80,8 @@
 
 ### BUG-04 — Options Menu Level Select `2D` and All `#F` (`1F`–`8F`) Stages Shift Car Upgrades Late by 1 Stage
 - **Severity:** MEDIUM
-- **Status:** `[ ] Open`
-- **Affected Files:** `patches/options_menu.py` (lines 905–927)
+- **Status:** `[x] Fixed (2026-12-29)` — Updated `options_menu.py` launch cave (`blt.b .upg_rem` and `add.w d0, d2` for `$FF17A2 = (d1 & 1) + d0`), with permanent regression assertions across all 22 stages in `t3_driving_stage` and `t3_onfoot_stage` (`tools/qa_harness.lua`).
+- **Affected Files:** `patches/options_menu.py`
 - **ROM / RAM Addresses:** `$032EFE`, `$027B24`, `$FF17A2` (`driving_upgrade_counter`), `$FF17A4` (`driving_upgrade_level`), `$028DA4`
 - **Root Cause:**
   1. Vanilla increments `$FF17A2` at **`$027B24`** during **driving arrival** (when `$FF17B4 == 0`), **not** on on-foot exit. Therefore, during normal play after an on-time driving arrival:
@@ -118,8 +118,8 @@
 
 ### BUG-05 — Crouched-Shot Stand-Up Stickiness (~350 ms)
 - **Severity:** LOW / POLISH
-- **Status:** `[ ] Open`
-- **Affected Files:** `patches/shoot_while_walking.py` (lines 102–120), `patches/snappy_hold_duck.py` (lines 68–74)
+- **Status:** `[x] Fixed (2026-12-29)` — Added immediate crouched ready-stance cancel in `shoot_while_walking.py` (`$02F478` hook) when `$FF253E != 0`, `$FF2542 <= 0`, and Down is released (`$FF251A = 4` -> `jmp $02EAD0`), standing up in 2 ticks (~8 frames); added `<= 12`-frame stand-up assertion in `t4_onfoot_controls_reload_camera` (`tools/qa_harness.lua`).
+- **Affected Files:** `patches/shoot_while_walking.py`, `patches/snappy_hold_duck.py`
 - **ROM / RAM Addresses:** `$02F478`, `$02EAD0`, `$FF161A`, `$FF251A`, `$FF253C`, `$FF253E`, `$FF2542`, `$FF2544`, `$FF2570`
 - **Root Cause:**
   - Standing shots cancel ready-stance (`$FF2542 <= 0`) immediately when Down, A, or walk is pressed (`shoot_while_walking.py` lines 121–133).
@@ -132,8 +132,8 @@
 
 ### BUG-06 — Minor Camera Edge & Building-Exit Facing Quirks
 - **Severity:** LOW / POLISH
-- **Status:** `[ ] Open`
-- **Affected Files:** `patches/tighter_scroll_deadzone.py` (lines 196–201, 227–242, 249–275)
+- **Status:** `[x] Fixed (2026-12-29)` — Applied `MAX_SCROLL_X = $08A0` right-edge clamp unconditionally (indoor + outdoor) in `.walk_right` and `.pan_right`, patched `$02AADA` (`$FF254C = 1 -> 4` Left) so building exit faces the VMAX and auto-pans left to `180`, and added building-exit facing/pan assertion in `t6_stage1_boss_and_stage2` (`tools/qa_harness.lua`).
+- **Affected Files:** `patches/tighter_scroll_deadzone.py`
 - **ROM / RAM Addresses:** `$02AAD8`, `$02B8DA`, `$02E776`, `$FF0024`, `$FF003A`, `$FF254C`, `$FF25AC`
 - **Details:**
   1. **Outdoor `.pan_right` (and `.walk_right`) missing `$08A0` right-edge guard:** Vanilla `$02E776` (`scroll_right`) has no right-edge limit; `.pan_right` (lines 229–232) and `.walk_right` (lines 119–122) check `$FF0024 < $08A0` indoors (`$FF25AC != 0`), but skip the check outdoors (`$FF25AC == 0`). Decoded all 11 outdoor maps (`$04A97A`): Stage 11 is the widest (`max_walk_col = 62`, door at col `65`, max `$FF0024 ≈ $0750`), so applying the `$08A0` clamp unconditionally (indoor + outdoor) is 100% safe and prevents any outdoor map from ever scrolling past column 80.
@@ -143,7 +143,7 @@
 
 ### BUG-07 — Minor Polish & Cleanup Items
 - **Severity:** LOW / POLISH
-- **Status:** `[ ] Open`
+- **Status:** `[x] Fixed (2026-12-29)` — Removed `$FF179C` block from `.want_net` and gated vanilla `$02F098` reload check on Magnum only (`$FF257E == 0`) in `dedicated_weapon_buttons.py` (plus signed `bgt` `$FF2542` guards in `animated_reload.py`), removed redundant `move.w 0x00FF1734.l, d0` in `realtime_mission_timer.py`, and added mid-Magnum-reload Net Gun assertion in `t4_onfoot_controls_reload_camera` (`tools/qa_harness.lua`).
 - **Items:**
   1. **`dedicated_weapon_buttons.py` (line 127) + vanilla `$02F098`:** `tst.w 0x00FF179C.l; bne.s .ignore` prevents firing the Net Gun (`C`) during the 0.67s Magnum reload animation even though the weapons are independent. **Important:** relaxing line 127 alone is *not* sufficient, because `.want_net` jumps to `$02F052` where vanilla `$02F098` (`tst.w $ff179c.l; bne.w $2eaa8`) independently blocks firing before the Magnum/Net split at `$02F0A2`! Fixing this requires also gating `$02F098` on Magnum (`$FF257E == 0`) or jumping past `$02F098` (once done, `animated_reload`'s `$033570` pauses the reload countdown for the 2 Net fire ticks while `$FF2542 != 0` and `$033686` already skips sprite override when `$FF2542 != 0`).
   2. **`realtime_mission_timer.py` (line 228):** Redundant dead instruction `move.w 0x00FF1734.l, d0` immediately overwritten by `moveq #0, d0; move.w 0x00FF1734.l, d0` at lines 230–231.

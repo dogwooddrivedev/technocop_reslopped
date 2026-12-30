@@ -225,7 +225,6 @@ def apply(rom: RomImage) -> None:
         rts
     .orig:
         move.l  a1, -(sp)
-        move.w  0x00FF1734.l, d0
         lea.l   0x{vanilla_drv_tbl:08X}.l, a1
         moveq   #0, d0
         move.w  0x00FF1734.l, d0

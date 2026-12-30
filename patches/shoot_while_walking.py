@@ -102,6 +102,24 @@ def apply(rom: RomImage) -> None:
         tst.w   0x00FF253E.l
         beq.b   .standing_shoot
 
+        /* Crouched shooting: if shot already fired ($FF2542 <= 0) and Down is released,
+           cancel crouched ready-stance immediately and jump to $02EAD0 so snappy_hold_duck
+           steps $FF251A 4 -> 2 on this very tick (eliminating ~350 ms stand-up stickiness). */
+        tst.w   0x00FF2542.l
+        bgt.b   .crouch_turn_only
+        btst    #1, 0x00FF161B.l
+        bne.b   .crouch_turn_only
+        clr.w   0x00FF253C.l
+        clr.w   0x00FF2542.l
+        clr.w   0x00FF2544.l
+        clr.w   0x00FF2570.l
+        clr.w   0x00FF253E.l
+        move.w  #4, 0x00FF251A.l
+        addq.l  #4, a7
+        move.w  0x00FF161A.l, d0
+        jmp     0x0002EAD0.l
+
+    .crouch_turn_only:
         /* Crouched shooting: sync sprite/muzzle/projectile facing with $FF254C (Left/Right) */
         move.w  0x00FF254C.l, d3
         beq.w   .ret_no_walk

@@ -248,6 +248,7 @@ def build_mame_jobs() -> list[dict]:
 
     # Tier 2: Title & Options Menu
     jobs.append(dict(job_id="t2_1_title_options", tier="tier2", qa_test="t2_title_options", max_frames=2500))
+    jobs.append(dict(job_id="t2_2_early_start_options", tier="tier2", qa_test="t2_early_start_options", max_frames=1800))
 
     # Tier 3: Full 22-stage matrix (1D..11D + 1F..11F)
     for st in range(1, 12):

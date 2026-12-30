@@ -87,6 +87,7 @@ RAM_PLAYER_SY = 0x00FF1E4A      # word: Technocop marker SAT Y
 RAM_HUD_LINK = 0x00FF1E4C       # word: SAT[0] size/link word (0x0001 if Wrist HUD sprites kept, else 0x0000)
 RAM_HUD_COUNT = 0x00FF1E4E      # word: count of preserved Wrist HUD SAT entries in RAM_HUD_SAT_BUF
 RAM_HUD_SAT_BUF = 0x00FF1E50    # 32 x 8 = 256 bytes ($FF1E50..$FF1F4F): preserved Wrist HUD SAT entries
+RAM_UNPAUSE_PENDING = 0x00FF1F50  # word: 1 = holding solid-black cover until $03039A SAT DMA completes
 HUD_SAT_MAX_KEEP = 32           # Cap kept Wrist HUD sprites (normal on-foot HUD uses ~5)
 HUD_SAT_MIN_Y = 248             # SAT Y >= 248 (screen Y >= 120 = Wrist HUD rows 15..27)
 HUD_SAT_MIN_TILE = 0x0600       # Tile >= $600 (VRAM >= $C000, strictly outside $7000..$BFFF map VRAM)
@@ -430,9 +431,23 @@ def apply(rom: RomImage) -> None:
     """)
 
     # -----------------------------------------------------------------------
-    # 3. Clear Fog-of-War on building entry ($02AC94) & stage init ($02AA16)
+    # 3. Clear Fog-of-War & unpause state on building entry ($02AC94) & stage init ($02AA16)
     # -----------------------------------------------------------------------
     clear_indoor_hook = rom.alloc_asm(f"""
+        tst.w   0x{RAM_UNPAUSE_PENDING:08X}.l
+        beq.s   .in_no_unp
+        movem.l d0/a0, -(a7)
+        move.w  #0x8F02, 0x00C00004.l
+        move.l  #0xC0200000, 0x00C00004.l
+        lea     0x00FF20AA.l, a0
+        moveq   #7, d0
+    .in_pal_loop:
+        move.w  (a0)+, 0x00C00000.l
+        dbra    d0, .in_pal_loop
+        move.w  #0x928F, 0x00C00004.l
+        clr.w   0x{RAM_UNPAUSE_PENDING:08X}.l
+        movem.l (a7)+, d0/a0
+    .in_no_unp:
         jsr     0x{fog_clear_addr:08X}.l
         clr.w   0x00FF0024.l
         rts
@@ -444,6 +459,7 @@ def apply(rom: RomImage) -> None:
     )
 
     clear_outdoor_hook = rom.alloc_asm(f"""
+        clr.w   0x{RAM_UNPAUSE_PENDING:08X}.l
         jsr     0x{fog_clear_addr:08X}.l
         clr.w   0x00FF0026.l
         rts
@@ -491,6 +507,7 @@ def apply(rom: RomImage) -> None:
 
         /* Dismiss any active on-foot hint overlay so its VRAM isn't stale */
         clr.w   0x00FF0032.l
+        clr.w   0x{RAM_UNPAUSE_PENDING:08X}.l
 
         /* Save 4-byte HScroll at VRAM $F000..$F003 (read-only; do NOT overwrite yet!) */
         move.w  #0x8F02, 0x00C00004.l
@@ -1111,35 +1128,51 @@ def apply(rom: RomImage) -> None:
         bra.w   .cheat_reset
 
     .unpause:
-        /* Wait for next VBlank edge for a 100% tear-free restore */
+        /* Two-phase atomic unpause (fixes 1-frame sprite vanish without exposing VRAM $7000..$ADBF):
+         * Phase 1 (VBlank #A): hide pink diamond, switch Window rows 1..13 to solid black ($A580
+         * at VRAM $B000, safely above $8540..$9A00 sprite DMA), keep VDP Reg 18=$80 + Pal 1 black,
+         * arm RAM_UNPAUSE_PENDING=1, and jump to $0334D8 so the resumed tick rebuilds all sprites
+         * & SAT cleanly behind the solid black cover.
+         * Phase 2 ($03039A hook after $0009BC SAT DMA): atomically restore Pal 1, live HScroll
+         * ($FF007E -> $F000..$F003), and VDP Reg 18=$8F inside VBlank so the very first visible
+         * playfield frame already has Technocop, enemies, and projectiles in SAT!
+         */
         move.w  0x00FF0000.l, d0
     .wait_vb:
         cmp.w   0x00FF0000.l, d0
         beq.s   .wait_vb
 
         /* Hide the pink diamond marker immediately while keeping Wrist HUD sprites solid */
-        move.w  #0x8F02, 0x00C00004.l
-        move.l  #0x{vdp_sat_write_cmd:08X}, 0x00C00004.l
-        move.w  #0x0000, 0x00C00000.l
-        move.w  0x{RAM_HUD_LINK:08X}.l, 0x00C00000.l
-        move.w  #0x0000, 0x00C00000.l
-        move.w  #0x0001, 0x00C00000.l
+        lea     0x00C00000.l, a5
+        lea     0x00C00004.l, a6
+        move.w  #0x8F02, (a6)
+        move.l  #0x{vdp_sat_write_cmd:08X}, (a6)
+        move.w  #0x0000, (a5)
+        move.w  0x{RAM_HUD_LINK:08X}.l, (a5)
+        move.w  #0x0000, (a5)
+        move.w  #0x0001, (a5)
 
-        /* Restore original on-foot Palette 1 from $FF20AA (`cram_palette_staging + $20`) */
-        move.l  #0xC0200000, 0x00C00004.l
-        lea     0x00FF20AA.l, a0
-        moveq   #7, d0
-    .restore_pal1:
-        move.w  (a0)+, 0x00C00000.l
-        dbra    d0, .restore_pal1
+        /* Switch Window rows 1..13 cols 1..38 to solid black ($A580, VRAM $B000) inside VBlank #A */
+        move.w  #0x{nt_black:04X}, d3
+        moveq   #0, d2
+    .unp_black_row:
+        move.w  d2, d0
+        addq.w  #1, d0
+        lsl.w   #7, d0
+        or.w    #0x7002, d0             /* col 1 of row (d2 + 1) */
+        swap    d0
+        move.w  #0x0003, d0
+        move.l  d0, (a6)
+        moveq   #18, d1                 /* 19 pairs = 38 cols */
+    .unp_black_col:
+        move.w  d3, (a5)
+        move.w  d3, (a5)
+        dbra    d1, .unp_black_col
+        addq.w  #1, d2
+        cmp.w   #13, d2
+        blt.s   .unp_black_row
 
-        /* Restore saved 4-byte HScroll at VRAM $F000..$F003 */
-        move.l  #0x{vdp_win_write_cmd:08X}, 0x00C00004.l
-        move.l  0x{RAM_SAVED_HSCROLL:08X}.l, 0x00C00000.l
-
-        /* Restore Window Plane to Wrist HUD only (rows 15..27): VDP Reg 18 = $8F */
-        move.w  #0x928F, 0x00C00004.l
-
+        move.w  #1, 0x{RAM_UNPAUSE_PENDING:08X}.l
         movem.l (a7)+, d0-d7/a0-a6
         jmp     0x000334D8.l
     """)
@@ -1148,4 +1181,70 @@ def apply(rom: RomImage) -> None:
         0x033450,
         pause_cave,
         expected=bytes.fromhex("207C0003341E"),  # movea.l #$3341e, a0
+    )
+
+    # -----------------------------------------------------------------------
+    # 6. Phase 2 unpause reveal hooks at $030336 (skip HScroll write into
+    #    Window row 0 cols 0..1 while Reg 18=$80) and $03039A (after $0009BC
+    #    SAT DMA completes -> atomically restore Pal 1, HScroll, and Reg 18=$8F)
+    # -----------------------------------------------------------------------
+    unpause_hscroll_guard = rom.alloc_asm("""
+        tst.w   0x{ram_unp:08X}.l
+        bne.s   .skip_hscroll
+        move.l  #0x70000003, 0x00C00004.l
+        jmp     0x00030340.l
+    .skip_hscroll:
+        jmp     0x00030354.l
+    """.format(ram_unp=RAM_UNPAUSE_PENDING))
+    rom.patch_jmp(
+        0x030336,
+        unpause_hscroll_guard,
+        expected=bytes.fromhex("23FC70000003"),
+    )
+    rom.nop_range(0x03033C, 0x030340, expected=bytes.fromhex("00C00004"))
+
+    unpause_reveal_hook = rom.alloc_asm(f"""
+        jsr     0x000009BC.l
+        tst.w   0x{RAM_UNPAUSE_PENDING:08X}.l
+        beq.s   .unp_done
+
+        movem.l d0/a0, -(a7)
+        /* If heavy DMA spilled past V=$FC into active display, wait for the next VBlank
+         * edge so Pal 1 + HScroll + Reg 18=$8F flip atomically with zero mid-screen tear.
+         */
+        move.b  0x00C00008.l, d0
+        cmpi.b  #0xE0, d0
+        blo.s   .unp_wait_vb
+        cmpi.b  #0xFC, d0
+        bls.s   .unp_do_reveal
+    .unp_wait_vb:
+        move.w  0x00FF0000.l, d0
+    .unp_vb_spin:
+        cmp.w   0x00FF0000.l, d0
+        beq.s   .unp_vb_spin
+
+    .unp_do_reveal:
+        /* Restore Palette 1 from $FF20AA, live HScroll ($FF007E -> $F000..$F003), and Reg 18=$8F */
+        move.w  #0x8F02, 0x00C00004.l
+        move.l  #0xC0200000, 0x00C00004.l
+        lea     0x00FF20AA.l, a0
+        moveq   #7, d0
+    .unp_pal_loop:
+        move.w  (a0)+, 0x00C00000.l
+        dbra    d0, .unp_pal_loop
+
+        move.l  #0x{vdp_win_write_cmd:08X}, 0x00C00004.l
+        move.w  0x00FF007E.l, 0x00C00000.l
+        move.w  0x00FF007E.l, 0x00C00000.l
+
+        move.w  #0x928F, 0x00C00004.l
+        clr.w   0x{RAM_UNPAUSE_PENDING:08X}.l
+        movem.l (a7)+, d0/a0
+    .unp_done:
+        rts
+    """)
+    rom.patch_jmp(
+        0x03039A,
+        unpause_reveal_hook,
+        expected=bytes.fromhex("4EF9000009BC"),
     )

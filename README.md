@@ -28,6 +28,7 @@ I used Gemini *heavily* in creating this patch. The fun for me was identifying w
 - **Duck Under Thrown Objects** - Ducking now consistently avoids damage from thrown objects and gun shots. They are now sail cleanly over Technocop's head when crouched.
 - **On-foot Damage Feedback** - Adds slight knockback and invulnerability on non-lethal on-foot hits. Makes it clear you got hit.
 - **Boss Behavior** - Some bosses just stood there and let you kill them. Now they at least show some emotion about it.
+- **Boss Defeat Lives Option & No Boss Spawn Heal** - Removes the silent full-health refill on boss spawn and makes boss-defeat extra lives an Options Menu toggle (`EARN LIVES: OFF | ON`, default `OFF`) that displays `"EXTRA LIFE EARNED"` on the boss defeat banner and turns the rightmost life pip yellow when you have 6+ lives.
 - **Unlimited Stamina** - Did you know that every time you jumped, it used stamina? That's why sometimes you wouldn't jump.
 - **Driving Arrival & Pull-Over Polish** - Calibrates driving distance to count down to `00.0` instead of `00.4`. Reduces arrival sequence lead-in time, speeds up auto-braking pull-over, and removes weird behavior when crashing during this sequence.
 - **Driving Start Auto-Accelerate** - Auto-accelerates to `30 MPH` at the start of every driving stage.

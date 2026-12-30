@@ -113,7 +113,11 @@ local exc_tap2 = mem:install_read_tap(0x000080, 0x0000BF, "qa_exc2", function(of
 end)
 
 -- 2. VDP Control ($C00004) & Data ($C00000) hardware protocol monitor:
---    Tracks VDP Reg 18 ($92xx), VRAM $D000 SAT DMAs ($5000/$0083), and live HScroll ($F000..$F003) writes.
+--    Tracks VDP Reg 18 ($92xx), VRAM $D000 SAT DMAs ($5000/$0083), live HScroll ($F000..$F003),
+--    and the 5 Wrist HUD life pips ($FB02, $FB06, $FB0A, $FB0E, $FB12).
+local live_life_pips = { 0, 0, 0, 0, 0 }
+local vdp_pip_cap = 0
+
 local vdp_tap = mem:install_write_tap(0xC00004, 0xC00007, "qa_vdp_ctrl", function(offset, data, mask)
     local w = data & 0xFFFF
     if (w & 0xFF00) == 0x9200 then
@@ -123,11 +127,15 @@ local vdp_tap = mem:install_write_tap(0xC00004, 0xC00007, "qa_vdp_ctrl", functio
         -- Detect 2nd word of 32-bit VDP command pairs:
         --   $5000 + $0083 => VRAM DMA write to $D000 (SAT)
         --   $7000 + $0003 => VRAM CPU write to $F000 (HScroll / Window row 0 cols 0..1)
+        --   $7B02/$7B06/$7B0A/$7B0E/$7B12 + $0003 => Wrist HUD life pips 1..5
         if vdp_prev_cmd == 0x5000 and w == 0x0083 then
             sat_dma_seq = sat_dma_seq + 1
             vdp_prev_cmd = 0
         elseif vdp_prev_cmd == 0x7000 and w == 0x0003 then
             vdp_hs_cap = 2
+            vdp_prev_cmd = 0
+        elseif w == 0x0003 and vdp_prev_cmd >= 0x7B02 and vdp_prev_cmd <= 0x7B12 and ((vdp_prev_cmd - 0x7B02) % 4) == 0 then
+            vdp_pip_cap = math.floor((vdp_prev_cmd - 0x7B02) / 4) + 1
             vdp_prev_cmd = 0
         else
             vdp_prev_cmd = w
@@ -145,6 +153,9 @@ local vdp_data_tap = mem:install_write_tap(0xC00000, 0xC00003, "qa_vdp_data", fu
             live_hs1 = w
         end
         vdp_hs_cap = vdp_hs_cap - 1
+    elseif vdp_pip_cap > 0 then
+        live_life_pips[vdp_pip_cap] = data & 0xFFFF
+        vdp_pip_cap = 0
     end
     return data
 end)
@@ -329,7 +340,7 @@ local function move_menu_cursor(target_row)
 end
 
 -- Select options via real controller input and launch game
-local function launch_via_options(time_mode, reload_mode, level_idx)
+local function launch_via_options(time_mode, reload_mode, level_idx, earn_lives)
     if time_mode and time_mode ~= 0 then
         move_menu_cursor(1)
         local g = 0
@@ -348,8 +359,17 @@ local function launch_via_options(time_mode, reload_mode, level_idx)
             if g > 10 then fail("Failed to set opt_reload_mode=" .. reload_mode); return end
         end
     end
-    if level_idx and level_idx ~= 0 then
+    if earn_lives and earn_lives ~= 0 then
         move_menu_cursor(3)
+        local g = 0
+        while r16(0xFF002C) ~= earn_lives do
+            tap("P1 Right", 3, 3)
+            g = g + 1
+            if g > 10 then fail("Failed to set opt_earn_lives=" .. earn_lives); return end
+        end
+    end
+    if level_idx and level_idx ~= 0 then
+        move_menu_cursor(4)
         local g = 0
         while r16(0xFF0070) ~= level_idx do
             if level_idx > 11 then
@@ -596,8 +616,8 @@ tests.t2_title_options = function()
     open_options_menu()
     snap("options_default")
 
-    -- Verify cursor wraps Down 0->1->2->3->0 and Up 0->3
-    for expected = 1, 3 do
+    -- Verify cursor wraps Down 0->1->2->3->4->0 and Up 0->4
+    for expected = 1, 4 do
         tap("P1 Down", 3, 3)
         if r16(0xFF2E5E) ~= expected then
             fail("Cursor down failed: expected " .. expected .. " got " .. r16(0xFF2E5E))
@@ -607,7 +627,7 @@ tests.t2_title_options = function()
     tap("P1 Down", 3, 3)
     if r16(0xFF2E5E) ~= 0 then fail("Cursor down wrap failed: " .. r16(0xFF2E5E)); return end
     tap("P1 Up", 3, 3)
-    if r16(0xFF2E5E) ~= 3 then fail("Cursor up wrap failed: " .. r16(0xFF2E5E)); return end
+    if r16(0xFF2E5E) ~= 4 then fail("Cursor up wrap failed: " .. r16(0xFF2E5E)); return end
 
     -- Cycle LEVEL backwards wrap 0 -> 21 ("11F") and forward wrap 21 -> 0 ("1D")
     tap("P1 Left", 3, 3)
@@ -634,11 +654,19 @@ tests.t2_title_options = function()
     tap("P1 Left", 3, 3)
     if r16(0xFF006A) ~= 0 then fail("GUN RELOAD toggle 1->0 failed"); return end
 
+    -- Cycle EARN LIVES (row 3): default 0 (Off) -> 1 (On) -> 0 (Off)
+    move_menu_cursor(3)
+    if r16(0xFF002C) ~= 0 then fail("EARN LIVES default not 0: " .. r16(0xFF002C)); return end
+    tap("P1 Right", 3, 3)
+    if r16(0xFF002C) ~= 1 then fail("EARN LIVES toggle 0->1 failed"); return end
+    tap("P1 Left", 3, 3)
+    if r16(0xFF002C) ~= 0 then fail("EARN LIVES toggle 1->0 failed"); return end
+
     -- Launch 1D cleanly
     move_menu_cursor(0)
     tap("P1 Start", 5, 5)
     wait_driving_ready()
-    pass("Title RE-SLOPPED + Options Menu all 4 rows & wraps verified")
+    pass("Title RE-SLOPPED + Options Menu all 5 rows & wraps verified")
 end
 
 -- T2.2 (BUG-02 regression): Early Start press (+2f after title fade-in) immediately snaps
@@ -1776,10 +1804,11 @@ tests.t6_stage1_boss_and_stage2 = function()
     wait_until(function() return r16(0xFF256C) == 0 end, 240, "Exit Stage 1 elevator", "P1 Left")
 
     -- Walk left to encounter Dan Butch ($FF1798 == 1)
+    -- Also verify no_boss_free_refills: keep HP at 0x60 before boss spawn so vanilla
+    -- $02B59C would visibly refill it to 0x90 on spawn; patched ROM must leave it <= 0x60.
     local boss_slot = nil
     for tick = 1, 1200 do
         clear_buttons()
-        keep_alive()
         if r16(0xFF1798) ~= 0 then
             for s = 0, 9 do
                 if r16(0xFF28A8 + s * 2) ~= 0 and r8(0xFF2A1C + s * 0x32 + 0x0E) >= 0x14 then
@@ -1788,12 +1817,18 @@ tests.t6_stage1_boss_and_stage2 = function()
                 end
             end
             if boss_slot then break end
+        else
+            w16(0xFF25AE, 0x60)
         end
         hold("P1 Left")
         if (tick % 14) == 0 then hold("P1 B") end
         coroutine.yield()
     end
     if not boss_slot then fail("Did not encounter Dan Butch in Stage 1 building!"); return end
+    if r16(0xFF25AE) >= 0x90 then
+        fail(string.format("no_boss_free_refills regression: boss spawn refilled HP to 0x%02X (expected <= 0x60)!", r16(0xFF25AE)))
+        return
+    end
 
     -- Confirm Boss-Encounter Timer Freeze ($FF1798 == 1 freezes wrist timer!)
     local t_boss_start = r16(0xFF1778) * 60 + r16(0xFF177A)
@@ -1856,20 +1891,50 @@ tests.t6_stage1_boss_and_stage2 = function()
         return
     end
 
-    -- Net Gun arrest Dan Butch (C button)!
+    -- Seed 3 lives before arresting Dan Butch to verify no_boss_free_refills ($02FDBA NOP):
+    -- defeating the boss must NOT grant a silent +1 life, and 3 lives must carry into Stage 2.
+    w16(0xFF2628, 3)
+    wait_frames(8)
+
+    -- Net Gun arrest Dan Butch (C button)! Pulse C facing Left; if a punk blocks or we're past him, reposition.
     local arrested = false
-    for tick = 1, 200 do
+    for tick = 1, 500 do
         clear_buttons()
         keep_alive()
         if r8(boss_slot + 0x26) ~= 0 then
             arrested = true
             break
         end
-        if (tick % 16) < 4 then hold("P1 C") end
+        if tick > 120 and tick <= 148 then
+            -- If a punk was in the way, roll/walk left briefly, then resume firing C
+            hold("P1 Left")
+            if tick <= 124 then hold("P1 A") end
+        elseif tick > 280 and tick <= 308 then
+            -- If we ended up to the left of Dan Butch, step right past him and turn left
+            hold("P1 Right")
+        elseif r16(0xFF254C) ~= 4 then
+            hold("P1 Left")
+        elseif (tick % 12) < 4 then
+            hold("P1 C")
+        end
         coroutine.yield()
     end
-    if not arrested then fail("Failed to arrest Dan Butch with Net Gun!"); return end
+    if not arrested then
+        snap("boss1_arrest_fail")
+        fail(string.format("Failed to arrest Dan Butch! px=%d scroll=0x%X face=%d net_act=%d boss_x=%d bstate=%d",
+            r16(0xFF1764), r16(0xFF0024), r16(0xFF254C), r16(0xFF2580), s16(r16(boss_slot + 0x14)), r8(boss_slot + 0x17)))
+        return
+    end
     wait_frames(32)
+    if r16(0xFF2628) ~= 3 or r16(0xFF25CE) ~= 3 then
+        fail(string.format("no_boss_free_refills regression: boss defeat changed lives with EARN LIVES=OFF! lives=%d cached=%d (expected 3)",
+            r16(0xFF2628), r16(0xFF25CE)))
+        return
+    end
+    if r32(0xFF1790) ~= 0x032CC2 then
+        fail(string.format("Expected vanilla 4-line boss banner $032CC2 when EARN LIVES=OFF, got 0x%06X", r32(0xFF1790)))
+        return
+    end
 
     -- Return to elevator (walk right), ride up, walk left to exit door (col 7), exit building!
     for tick = 1, 2000 do
@@ -1998,8 +2063,12 @@ tests.t6_stage1_boss_and_stage2 = function()
         fail("BUG-01 regression: $FF1734 corrupted on Stage 2D Tick 1..5: " .. r16(0xFF1734))
         return
     end
+    if r16(0xFF2628) ~= 3 then
+        fail("Lives carryover regression: expected 3 lives on Stage 2D entry, got " .. r16(0xFF2628))
+        return
+    end
     snap("stage2_driving_transition")
-    pass("Stage 1 Boss, Timer Freeze, Building Exit (Left), & Stage 2 Driving (BUG-01 dirty-$FF2700) OK")
+    pass("Stage 1 Boss, No Free Refills, Timer Freeze, Building Exit (Left), & Stage 2 Driving (BUG-01 + Lives Carryover) OK")
 end
 
 -- T6.2: On-Foot Timer Modes (mode = 0 timeout test, 1 Original 3x, 2 Off)
@@ -2167,6 +2236,167 @@ tests.t6_stage11_ending = function()
     wait_frames(120)
     snap("stage11_ending")
     pass("Stage 11 King Pin resolution -> exit -> Beat Game ending ran cleanly with zero crashes")
+end
+
+-- T6.5: EARN LIVES = ON (Options Menu) awards +1 life on boss defeat and displays "EXTRA LIFE EARNED"
+tests.t6_earn_lives_on = function()
+    local function keep_alive()
+        if r16(0xFF25AE) < 0x50 then w16(0xFF25AE, 0x90) end
+    end
+
+    boot_to_title(8)
+    open_options_menu()
+    launch_via_options(0, 1, 1, 1) -- Stage 1F, Reload=None, Earn Lives=ON
+    wait_onfoot_ready()
+    if r16(0xFF002C) ~= 1 then
+        fail("Expected opt_earn_lives ($FF002C) == 1, got " .. r16(0xFF002C))
+        return
+    end
+    if not walk_into_building(1600) then return end
+
+    -- Ride Stage 1's elevator down to Dan Butch's floor (or fall through floor hole to bottom floor)
+    local n_elev = r16(0xFF25B6)
+    local e_top = r32(0xFF2794 + (n_elev - 1) * 18)
+    local e_col = math.floor(((e_top - 0xFF405A) % 0xA0) / 2)
+    local e_wx = e_col * 32 + 44
+    for tick = 1, 1200 do
+        clear_buttons()
+        keep_alive()
+        if r16(0xFF256C) ~= 0 then break end
+        local wx = get_player_map_px()
+        if math.abs(e_wx - wx) <= 16 then
+            hold("P1 Down")
+        elseif e_wx > wx then
+            hold("P1 Right")
+            if (tick % 12) < 4 then hold("P1 B") end
+        else
+            hold("P1 Left")
+            if (tick % 12) < 4 then hold("P1 B") end
+        end
+        coroutine.yield()
+    end
+    wait_frames(32, "P1 Down")
+    wait_until(function() return r16(0xFF256C) == 0 end, 240, "Exit Stage 1 elev bottom", "P1 Left")
+
+    -- Walk left to locate Dan Butch
+    local boss_slot = nil
+    for tick = 1, 1200 do
+        clear_buttons()
+        keep_alive()
+        if r16(0xFF1798) ~= 0 then
+            for s = 0, 9 do
+                if r16(0xFF28A8 + s * 2) ~= 0 and r8(0xFF2A1C + s * 0x32 + 0x0E) >= 0x14 then
+                    boss_slot = 0xFF2A1C + s * 0x32
+                    break
+                end
+            end
+            if boss_slot then break end
+        end
+        hold("P1 Left")
+        if (tick % 14) == 0 then hold("P1 B") end
+        coroutine.yield()
+    end
+    if not boss_slot then fail("Did not encounter Dan Butch in Stage 1 building"); return end
+
+    local function assert_pips(expected_lives, ctx)
+        if r16(0xFF2628) ~= expected_lives or r16(0xFF25CE) ~= expected_lives then
+            fail(string.format("%s: expected lives/cached=%d, got %d/%d",
+                ctx, expected_lives, r16(0xFF2628), r16(0xFF25CE)))
+            return false
+        end
+        for i = 1, 5 do
+            local exp_tile = 0x86AE
+            if i <= expected_lives then
+                exp_tile = (i == 5 and expected_lives >= 6) and 0x86F8 or 0x86AD
+            end
+            if live_life_pips[i] ~= exp_tile then
+                fail(string.format("%s (lives=%d): pip %d expected 0x%04X got 0x%04X (all=%04X,%04X,%04X,%04X,%04X)",
+                    ctx, expected_lives, i, exp_tile, live_life_pips[i],
+                    live_life_pips[1], live_life_pips[2], live_life_pips[3], live_life_pips[4], live_life_pips[5]))
+                return false
+            end
+        end
+        return true
+    end
+
+    -- Start at 5 lives (all 5 red), then arrest Dan Butch with EARN LIVES=ON -> 6 lives (rightmost yellow)!
+    w16(0xFF2628, 5)
+    wait_frames(8)
+    if not assert_pips(5, "Pre-boss 5 lives") then return end
+    local arrested = false
+    local handsup_ticks = 0
+    for tick = 1, 800 do
+        clear_buttons()
+        keep_alive()
+        if r8(boss_slot + 0x26) ~= 0 then
+            arrested = true
+            break
+        end
+        local bstate = r8(boss_slot + 0x17)
+        if bstate < 3 then
+            hold("P1 Left")
+            local barrel_x = s16(r16(0xFF2616))
+            local px = r16(0xFF1764)
+            if r8(boss_slot + 0x19) >= 2 and math.abs(barrel_x - px) < 55 then
+                hold("P1 A")
+            elseif bstate >= 2 and (tick % 32) < 4 then
+                hold("P1 A")
+            end
+        else
+            handsup_ticks = handsup_ticks + 1
+            if handsup_ticks <= 24 then
+                hold("P1 Left")
+                if handsup_ticks <= 4 then hold("P1 A") end
+            elseif r16(0xFF254C) ~= 4 then
+                hold("P1 Left")
+            elseif (handsup_ticks % 12) < 4 then
+                hold("P1 C")
+            end
+        end
+        coroutine.yield()
+    end
+    if not arrested then
+        fail(string.format("Failed to arrest Dan Butch (bstate=%d push=%d px=%d face=%d boss_dead=%d boss_net=%d)",
+            r8(boss_slot + 0x17), r8(boss_slot + 0x19), r16(0xFF1764), r16(0xFF254C),
+            r8(boss_slot + 0x24), r8(boss_slot + 0x26)))
+        return
+    end
+
+    -- Wait for boss resolution banner ($FF178E) to slide in to center (<= 0x28)
+    wait_until(function() return r16(0xFF178E) > 0 and r16(0xFF178E) <= 0x28 end, 240, "Boss banner centered")
+    snap("boss1_extra_life")
+
+    if not assert_pips(6, "Post-boss 5->6 yellow pip") then return end
+
+    local banner_ptr = r32(0xFF1790)
+    local chars = {}
+    for i = 0, 127 do
+        local b = r8(banner_ptr + i)
+        if b == 0 then break end
+        chars[#chars + 1] = string.char(b)
+    end
+    local banner_str = table.concat(chars)
+    if not string.find(banner_str, "EXTRA LIFE EARNED", 1, true) then
+        fail(string.format("Banner at 0x%06X missing 'EXTRA LIFE EARNED': %q", banner_ptr, banner_str))
+        return
+    end
+
+    -- Exhaustively verify pip state across rapid transitions (6->7->6->5->4->3->1->4->5->6->5)
+    -- plus forced stage-init redraw ($FF25CE = $63) at 6 lives and 5 lives!
+    for _, seq_lives in ipairs({ 7, 6, 5, 4, 3, 1, 4, 5, 6, 5 }) do
+        w16(0xFF2628, seq_lives)
+        wait_frames(8)
+        if not assert_pips(seq_lives, "Transition to " .. seq_lives) then return end
+    end
+    -- Simulate stage/building init sentinel ($FF25CE = $63) at 6 lives and 5 lives
+    for _, init_lives in ipairs({ 6, 5, 4 }) do
+        w16(0xFF2628, init_lives)
+        w16(0xFF25CE, 0x63)
+        wait_frames(8)
+        if not assert_pips(init_lives, "Stage-init redraw at " .. init_lives) then return end
+    end
+
+    pass(string.format("EARN LIVES=ON awarded 5->6 (yellow pip $86F8), 'EXTRA LIFE EARNED' banner (0x%06X), & all pip transitions OK", banner_ptr))
 end
 
 -- ===========================================================================

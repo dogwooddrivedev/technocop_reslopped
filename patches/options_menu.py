@@ -1,5 +1,5 @@
 """
-patches/options_menu.py — Title-screen Options Overlay (Time Limits, Gun Reload & Level Select).
+patches/options_menu.py — Title-screen Options Overlay (Time Limits, Gun Reload, Earn Lives & Level Select).
 
 Opens a compact, Technocop-styled cyber-HUD overlay directly over the title screen
 when the player presses Start (above the TECHNOCOP / RE-SLOPPED logo), allowing
@@ -7,19 +7,21 @@ quick selection of:
   - > START (default cursor row — pressing Start twice launches immediately)
   - TIME LIMITS: ADJUSTED | ORIGINAL | OFF
   - GUN RELOAD:  AUTOMATIC | NONE
+  - EARN LIVES:  OFF | ON
   - LEVEL:       < 1D > .. < 11F > (#D = driving stage, #F = on-foot stage)
 
 How it works:
-  - Stores options in unused low RAM ($FF0068..$FF006B and $FF0070..$FF0071),
+  - Stores options in unused low RAM ($FF002C..$FF002D, $FF0068..$FF006B, and $FF0070..$FF0071),
     which are cleared to 0 (defaults) when the intro starfield exits ($03460C)
     before the title screen and are NEVER cleared by post-title init ($032E9E
     starts at $FF0090) or touched by LZW decompression ($FF2E5A..) or gameplay:
       * $FF0068 (word): opt_time_limit  (0=Adjusted, 1=Original, 2=Off)
       * $FF006A (word): opt_reload_mode (0=Automatic, 1=None)
+      * $FF002C (word): opt_earn_lives  (0=Off, 1=On)
       * $FF0070 (word): opt_start_level (0..21: stage_idx=val>>1, onfoot=val&1)
   - Uses Technocop's native 4x7 narrow HUD bitmap font ($001406, A-Z + 0-9,
     2 glyphs packed per 8x8 tile) so the overlay is crisp, compact, and centered
-    in a 24x11-tile (192x88 px) cyber-terminal frame (cols 8..31, rows 5..15)
+    in a 24x13-tile (192x104 px) cyber-terminal frame (cols 8..31, rows 4..16)
     with generous view of the title artwork around it:
       * Palette 0: deep midnight-navy interior ($400), cyber-blue double bevel
         with gold corner brackets, silver-white ($AAA) labels & unselected values
@@ -36,8 +38,8 @@ How it works:
     proceed into driving (#D) or jump directly to $0332DA on-foot (#F).
 
 Cross-references: docs/MEMORY_MAP.md ($000402, $00045C, $000638, $001406,
-$025072, $032EFE, $0332DA, $0337D2, $0337E4, $FF0000, $FF0068, $FF006A,
-$FF0070, $FF161A, $FF1734, $FF17AC, $FF2512, $FF2640).
+$025072, $032EFE, $0332DA, $0337D2, $0337E4, $FF0000, $FF002C, $FF0068,
+$FF006A, $FF0070, $FF161A, $FF1734, $FF17AC, $FF2512, $FF2640).
 """
 
 import struct
@@ -55,27 +57,28 @@ NAME = "Title Screen Options Overlay"
 DESCRIPTION = (
     "Opens a compact arcade-styled options overlay on title Start press to configure "
     "Time Limits (Adjusted / Original / Off), Gun Reload (Automatic / None), "
-    "and Level Select (1D..11F)."
+    "Earn Lives (Off / On), and Level Select (1D..11F)."
 )
 
-# Runtime option words in unused low RAM ($FF0068..$FF006B, $FF0070..$FF0071)
+# Runtime option words in unused low RAM ($FF002C..$FF002D, $FF0068..$FF006B, $FF0070..$FF0071)
 RAM_OPT_TIME_LIMIT = 0x00FF0068   # word: 0=Adjusted, 1=Original, 2=Off
 RAM_OPT_RELOAD_MODE = 0x00FF006A  # word: 0=Automatic, 1=None
+RAM_OPT_EARN_LIVES = 0x00FF002C   # word: 0=Off (default), 1=On
 RAM_OPT_START_LEVEL = 0x00FF0070  # word: 0..21 (stage = (val>>1)+1, onfoot = val&1)
 
 NUM_LEVEL_CHOICES = 22            # 11 stages x (D, F): 1D, 1F, 2D, 2F, ..., 11D, 11F
 
 # Temporary overlay state in dead title scratch RAM ($FF2E5E..$FF2E63)
-RAM_MENU_CURSOR = 0x00FF2E5E      # word: 0=START, 1=TIME LIMITS, 2=GUN RELOAD, 3=LEVEL
+RAM_MENU_CURSOR = 0x00FF2E5E      # word: 0=START, 1=TIME LIMITS, 2=GUN RELOAD, 3=EARN LIVES, 4=LEVEL
 RAM_MENU_PREV_DPAD = 0x00FF2E60   # word: previous frame's D-pad bits ($0F)
 RAM_MENU_DIRTY = 0x00FF2E62       # word: non-zero => redraw dynamic rows next VBlank
 
 # Overlay geometry on Plane A ($C000, 64x32 tilemap, 40x28 visible)
-# 24x11 tiles = 192x88 px, centered horizontally (cols 8..31, 64 px L/R margins)
-# and vertically above TECHNOCOP (rows 5..15, Y = 40..127; TECHNOCOP at Y = 154)
+# 24x13 tiles = 192x104 px, centered horizontally (cols 8..31, 64 px L/R margins)
+# and vertically above TECHNOCOP (rows 4..16, Y = 32..135; TECHNOCOP at Y = 154)
 BOX_COL = 8
 BOX_WIDTH = 24
-BOX_TOP_ROW = 5
+BOX_TOP_ROW = 4
 # Pixel row (0..7) inside BOX_TOP_ROW + 1 where ">START" begins.
 # 5 gives: 9px top margin, 12px START->options gap, 9px between options, 10px bottom margin.
 START_Y_OFFSET = 5
@@ -471,7 +474,29 @@ def _build_overlay_assets(rom: RomImage) -> tuple[bytes, dict[str, bytes]]:
         _make_underline_row(atlas, 30, 4),
     ])
 
-    # Row +8: LEVEL (< 1D > .. < 11F >, #D = driving, #F = on-foot)
+    # Row +8: EARN LIVES
+    # Half-tile slots (0..43):
+    #   > @ 3 | "EARN LIVES" @ 4..13 | "OFF" @ 18..20 | "ON" @ 24..25
+    rows_lives = b"".join([
+        _make_text_row(
+            atlas,
+            [
+                (4, "EARN LIVES", False),
+                (18, "OFF", opt == 0),
+                (24, "ON", opt == 1),
+            ],
+            cursor=bool(cur),
+        )
+        for cur in (0, 1)
+        for opt in (0, 1)
+    ])
+
+    rows_lives_ul = b"".join([
+        _make_underline_row(atlas, 18, 3),
+        _make_underline_row(atlas, 24, 2),
+    ])
+
+    # Row +10: LEVEL (< 1D > .. < 11F >, #D = driving, #F = on-foot)
     # Half-tile slots (0..43):
     #   > @ 3 | "LEVEL" @ 4..8 | "< " @ 16..17 | "1D" @ 18..19 | " >" @ 20..21
     #   (for 3-char "10D".."11F": "10D" @ 18..20 | "> " @ 22..23)
@@ -513,6 +538,8 @@ def _build_overlay_assets(rom: RomImage) -> tuple[bytes, dict[str, bytes]]:
         "time_ul": rows_time_ul,
         "reload": rows_reload,
         "reload_ul": rows_reload_ul,
+        "lives": rows_lives,
+        "lives_ul": rows_lives_ul,
         "level": rows_level,
         "level_ul": rows_level_ul,
     }
@@ -590,9 +617,10 @@ def apply(rom: RomImage) -> None:
     overlay_cave = rom.alloc_asm(f"""
         movem.l d0-d4/a0-a1, -(sp)
 
-        /* Initialize options to defaults (Adjusted, Automatic, 1D) and reset cursor to > START */
+        /* Initialize options to defaults (Adjusted, Automatic, Earn Lives Off, 1D) and reset cursor to > START */
         clr.w   0x{RAM_OPT_TIME_LIMIT:08X}.l
         clr.w   0x{RAM_OPT_RELOAD_MODE:08X}.l
+        clr.w   0x{RAM_OPT_EARN_LIVES:08X}.l
         clr.w   0x{RAM_OPT_START_LEVEL:08X}.l
         clr.w   0x{RAM_MENU_CURSOR:08X}.l
         move.w  0x00FF161A.l, d0
@@ -621,7 +649,7 @@ def apply(rom: RomImage) -> None:
         move.l  #0x{row_cmd(BOX_TOP_ROW + 3):08X}, d0
         bsr.w   .write_row
         lea.l   0x{tbl_addrs['bot']:08X}.l, a0
-        move.l  #0x{row_cmd(BOX_TOP_ROW + 10):08X}, d0
+        move.l  #0x{row_cmd(BOX_TOP_ROW + 12):08X}, d0
         bsr.w   .write_row
 
         /* Play crisp open blip */
@@ -672,7 +700,7 @@ def apply(rom: RomImage) -> None:
         move.w  0x{RAM_MENU_CURSOR:08X}.l, d2
         subq.w  #1, d2
         bpl.b   .set_cur_up
-        moveq   #3, d2
+        moveq   #4, d2
     .set_cur_up:
         move.w  d2, 0x{RAM_MENU_CURSOR:08X}.l
         move.w  #1, 0x{RAM_MENU_DIRTY:08X}.l
@@ -685,7 +713,7 @@ def apply(rom: RomImage) -> None:
         beq.b   .check_left
         move.w  0x{RAM_MENU_CURSOR:08X}.l, d2
         addq.w  #1, d2
-        cmpi.w  #4, d2
+        cmpi.w  #5, d2
         blt.b   .set_cur_dn
         moveq   #0, d2
     .set_cur_dn:
@@ -704,6 +732,8 @@ def apply(rom: RomImage) -> None:
         cmpi.w  #2, d2
         beq.w   .reload_toggle
         cmpi.w  #3, d2
+        beq.w   .lives_toggle
+        cmpi.w  #4, d2
         beq.b   .level_left
         bra.w   .menu_loop
     .time_left:
@@ -729,6 +759,8 @@ def apply(rom: RomImage) -> None:
         cmpi.w  #2, d2
         beq.w   .reload_toggle
         cmpi.w  #3, d2
+        beq.w   .lives_toggle
+        cmpi.w  #4, d2
         beq.b   .level_right
         bra.w   .menu_loop
     .time_right:
@@ -757,6 +789,12 @@ def apply(rom: RomImage) -> None:
 
     .reload_toggle:
         eori.w  #1, 0x{RAM_OPT_RELOAD_MODE:08X}.l
+        move.w  #1, 0x{RAM_MENU_DIRTY:08X}.l
+        move.l  #0x{sfx_toggle_addr:08X}, 0x{RAM_PSG_SFX_PTR:08X}.l
+        bra.w   .menu_loop
+
+    .lives_toggle:
+        eori.w  #1, 0x{RAM_OPT_EARN_LIVES:08X}.l
         move.w  #1, 0x{RAM_MENU_DIRTY:08X}.l
         move.l  #0x{sfx_toggle_addr:08X}, 0x{RAM_PSG_SFX_PTR:08X}.l
         bra.w   .menu_loop
@@ -853,25 +891,45 @@ def apply(rom: RomImage) -> None:
         move.l  #0x{row_cmd(BOX_TOP_ROW + 7):08X}, d0
         bsr.w   .write_row
 
-        /* Row +8: LEVEL (index = (cursor == 3 ? 22 : 0) + opt_start_level) */
-        move.w  0x{RAM_OPT_START_LEVEL:08X}.l, d2
+        /* Row +8: EARN LIVES (index = (cursor == 3 ? 2 : 0) + opt_earn_lives) */
+        move.w  0x{RAM_OPT_EARN_LIVES:08X}.l, d2
         cmpi.w  #3, 0x{RAM_MENU_CURSOR:08X}.l
+        bne.b   .lives_row_idx
+        addq.w  #2, d2
+    .lives_row_idx:
+        mulu.w  #{row_stride}, d2
+        lea.l   0x{tbl_addrs['lives']:08X}.l, a0
+        adda.w  d2, a0
+        move.l  #0x{row_cmd(BOX_TOP_ROW + 8):08X}, d0
+        bsr.w   .write_row
+
+        /* Row +9: EARN LIVES underline */
+        move.w  0x{RAM_OPT_EARN_LIVES:08X}.l, d2
+        mulu.w  #{row_stride}, d2
+        lea.l   0x{tbl_addrs['lives_ul']:08X}.l, a0
+        adda.w  d2, a0
+        move.l  #0x{row_cmd(BOX_TOP_ROW + 9):08X}, d0
+        bsr.w   .write_row
+
+        /* Row +10: LEVEL (index = (cursor == 4 ? 22 : 0) + opt_start_level) */
+        move.w  0x{RAM_OPT_START_LEVEL:08X}.l, d2
+        cmpi.w  #4, 0x{RAM_MENU_CURSOR:08X}.l
         bne.b   .level_row_idx
         addi.w  #{NUM_LEVEL_CHOICES}, d2
     .level_row_idx:
         mulu.w  #{row_stride}, d2
         lea.l   0x{tbl_addrs['level']:08X}.l, a0
         adda.w  d2, a0
-        move.l  #0x{row_cmd(BOX_TOP_ROW + 8):08X}, d0
+        move.l  #0x{row_cmd(BOX_TOP_ROW + 10):08X}, d0
         bsr.w   .write_row
 
-        /* Row +9: LEVEL underline (width 2 for 1D..9F, width 3 for 10D..11F) */
+        /* Row +11: LEVEL underline (width 2 for 1D..9F, width 3 for 10D..11F) */
         lea.l   0x{tbl_addrs['level_ul']:08X}.l, a0
         cmpi.w  #18, 0x{RAM_OPT_START_LEVEL:08X}.l
         blt.b   .level_ul_go
         adda.w  #{row_stride}, a0
     .level_ul_go:
-        move.l  #0x{row_cmd(BOX_TOP_ROW + 9):08X}, d0
+        move.l  #0x{row_cmd(BOX_TOP_ROW + 11):08X}, d0
         bsr.w   .write_row
         rts
     """)

@@ -25,7 +25,7 @@ I used Gemini *heavily* in creating this patch. The fun for me was identifying w
 - **Animated Magnum Reload** (default) / **No Magnum Reload** (optional) - Replaces invisible reload delay with animation and sound effect. Optionally set to no reload.
 - **Magnum Ammo Meter** - Repurposes the unused stamina meter to show remaining Magnum ammo.
 - **Dedicated Weapon Buttons & Net Improvements** - Maps **B** directly to Magnum and **C** directly to Net/Snare Gun. Allows firing the Net Gun while crouched or during Magnum reload. Removes the 2-second post-net reload lockout. Replaces the Net Gun's original muzzle flash + gunshot SFX with its own sound.
-- **Duck Under Thrown Objects** - Ducking now consistently avoids damage from thrown objects and gun shots. They now sail cleanly over Technocop's head when crouched.
+- **Duck Under Thrown Objects** - Ducking now consistently avoids damage from thrown objects and gun shots. They now fly cleanly over Technocop's head when crouched.
 - **On-foot Damage Feedback** - Adds slight knockback and invulnerability on non-lethal on-foot hits. Makes it clear you got hit.
 - **Boss Behavior** - Some bosses just stood there and let you kill them. Stage 1 boss runs away, cowers, and surrenders; Stage 2 boss now always faces Technocop and raises his arm to cast his smoke-teleport spell before vanishing.
 - **Boss Defeat Lives Option & No Boss Spawn Heal** - Removes the silent full-health refill on boss spawn and makes boss-defeat extra lives an Options Menu toggle (`EARN LIVES: ON | OFF`, default `ON`) that displays `"EXTRA LIFE EARNED"` on the boss defeat banner and turns the rightmost life pip yellow when you have 6+ lives.

@@ -38,6 +38,12 @@ from __future__ import annotations
 
 import struct
 
+from tools.onfoot_sprites import (
+    ORIG_SPRITE_TABLE,
+    _SIZE_DIMS,
+    append_onfoot_sprite,
+    pack_metasprite,
+)
 from tools.rom_lib import RomImage
 
 NAME = "Stage 1 Boss Behavior (Run, Cower, Hands Up)"
@@ -58,32 +64,6 @@ MIN_COWER_TICKS = 12     # Minimum cower beat at the wall (0.80s) before hands-u
 APPROACH_DIST_PX = 112   # Player horizontal proximity (px) to trigger hands-up
 COWER_SHIVER_SHIFT = 1   # 1 -> alternate cower shiver every 2 ticks (7.5 Hz)
 HANDSUP_ANIM_SHIFT = 3   # 3 -> subtle nervous hands-up shift every 8 ticks
-
-# ---------------------------------------------------------------------------
-# Sprite table constants
-# ---------------------------------------------------------------------------
-ORIG_SPRITE_TABLE = 0x065272
-ORIG_SPRITE_COUNT = 0x018F  # 399 stock entries ($000..$18E)
-SPRITE_TABLE_REF_A = 0x02ABE0
-SPRITE_TABLE_REF_B = 0x02AD40
-
-# Raw IDs passed to $030DD6 (which adds #$69 -> $018F..$0195)
-RAW_SID_RUN0 = 0x0126
-RAW_SID_RUN1 = 0x0127
-RAW_SID_RUN2 = 0x0128
-RAW_SID_COWER0 = 0x0129
-RAW_SID_COWER1 = 0x012A
-RAW_SID_HANDSUP0 = 0x012B
-RAW_SID_HANDSUP1 = 0x012C
-
-_SIZE_DIMS = {
-    0x0: (1, 1), 0x1: (1, 2), 0x2: (1, 3), 0x3: (1, 4),
-    0x4: (2, 1), 0x5: (2, 2), 0x6: (2, 3), 0x7: (2, 4),
-    0x8: (3, 1), 0x9: (3, 2), 0xA: (3, 3), 0xB: (3, 4),
-    0xC: (4, 1), 0xD: (4, 2), 0xE: (4, 3), 0xF: (4, 4),
-}
-_DIMS_TO_SIZE = {v: k for k, v in _SIZE_DIMS.items()}
-
 
 # ---------------------------------------------------------------------------
 # Native 4bpp sprite extraction & custom frame synthesis
@@ -384,96 +364,29 @@ def _build_handsup_frame(head: list[list[int]], shift: int) -> list[list[int]]:
     return g
 
 
-def _pack_metasprite(grid: list[list[int]]) -> bytes:
-    """Pack a 4bpp pixel grid into Technocop's native $00083C metasprite format."""
-    h = len(grid)
-    w = len(grid[0])
-
-    # Partition into <= 4x4 tile chunks (skipping completely empty chunks)
-    tw_total = (w + 7) // 8
-    th_total = (h + 7) // 8
-    pieces: list[tuple[int, int, int, int]] = []  # (dx_px, dy_px, tw, th)
-
-    ty = 0
-    while ty < th_total:
-        th = min(4, th_total - ty)
-        tx = 0
-        while tx < tw_total:
-            tw = min(4, tw_total - tx)
-            # Check if any pixel in this chunk is non-zero
-            has_px = False
-            for py in range(ty * 8, min(h, (ty + th) * 8)):
-                row = grid[py]
-                for px in range(tx * 8, min(w, (tx + tw) * 8)):
-                    if row[px] != 0:
-                        has_px = True
-                        break
-                if has_px:
-                    break
-            if has_px:
-                pieces.append((tx * 8, ty * 8, tw, th))
-            tx += tw
-        ty += th
-
-    assert pieces, "Cannot pack an empty sprite"
-
-    out = bytearray(struct.pack(">HH", w, h))
-    # Emit 4-byte piece headers
-    for idx, (dx, dy, tw, th) in enumerate(pieces):
-        sc = _DIMS_TO_SIZE[(tw, th)]
-        b0 = sc | (0x80 if idx == len(pieces) - 1 else 0x00)
-        dx_hflip = w - (dx + tw * 8)
-        b1 = dx_hflip & 0xFF
-        b2 = dx & 0xFF
-        b3 = dy & 0xFF
-        out.extend((b0, b1, b2, b3))
-
-    # Emit column-major 4bpp tiles for each piece
-    for dx, dy, tw, th in pieces:
-        for tx in range(tw):
-            for ty in range(th):
-                for py in range(8):
-                    yy = dy + ty * 8 + py
-                    for px in range(4):
-                        xx0 = dx + tx * 8 + px * 2
-                        xx1 = xx0 + 1
-                        c0 = grid[yy][xx0] if (0 <= yy < h and 0 <= xx0 < w) else 0
-                        c1 = grid[yy][xx1] if (0 <= yy < h and 0 <= xx1 < w) else 0
-                        out.append(((c0 & 0xF) << 4) | (c1 & 0xF))
-
-    return bytes(out)
-
-
 def apply(rom: RomImage) -> None:
-    # 1. Build the 7 custom Dan Butch metasprites and allocate them in ROM
+    # 1. Build the 7 custom Dan Butch metasprites and append them to the shared table
     head = _extract_native_head(rom)
     custom_defs = [
-        (0x68, _build_run_frame(head, 0)),     # $018F (raw $0126): run0 facing left
-        (0x68, _build_run_frame(head, 1)),     # $0190 (raw $0127): run1 facing left
-        (0x68, _build_run_frame(head, 2)),     # $0191 (raw $0128): run2 facing left
-        (0x68, _build_cower_frame(head, 0)),   # $0192 (raw $0129): cower0 facing left
-        (0x68, _build_cower_frame(head, 1)),   # $0193 (raw $012A): cower1 shivering
-        (0x60, _build_handsup_frame(head, 0)), # $0194 (raw $012B): handsup0 facing right
-        (0x60, _build_handsup_frame(head, 1)), # $0195 (raw $012C): handsup1 nervous
+        (0x68, _build_run_frame(head, 0)),     # run0 facing left
+        (0x68, _build_run_frame(head, 1)),     # run1 facing left
+        (0x68, _build_run_frame(head, 2)),     # run2 facing left
+        (0x68, _build_cower_frame(head, 0)),   # cower0 facing left
+        (0x68, _build_cower_frame(head, 1)),   # cower1 shivering
+        (0x60, _build_handsup_frame(head, 0)), # handsup0 facing right
+        (0x60, _build_handsup_frame(head, 1)), # handsup1 nervous
     ]
 
-    extra_entries = bytearray()
+    raw_sids: list[int] = []
     for pal_flags, grid in custom_defs:
-        blob = _pack_metasprite(grid)
+        blob = pack_metasprite(grid)
         blob_addr = rom.alloc(len(blob), align=2)
         rom.write_bytes(blob_addr, blob)
-        extra_entries.extend(struct.pack(">I", (pal_flags << 24) | blob_addr))
+        raw_sids.append(append_onfoot_sprite(rom, pal_flags, blob_addr))
 
-    # 2. Relocate $065272 sprite pointer table into expanded ROM with 7 new entries
-    orig_tbl_bytes = bytes(
-        rom.data[ORIG_SPRITE_TABLE : ORIG_SPRITE_TABLE + ORIG_SPRITE_COUNT * 4]
-    )
-    new_tbl_bytes = orig_tbl_bytes + bytes(extra_entries)
-    new_tbl_addr = rom.alloc(len(new_tbl_bytes), align=4)
-    rom.write_bytes(new_tbl_addr, new_tbl_bytes)
-
-    rom.write_u32(SPRITE_TABLE_REF_A, new_tbl_addr, expected=ORIG_SPRITE_TABLE)
-    rom.write_u32(SPRITE_TABLE_REF_B, new_tbl_addr, expected=ORIG_SPRITE_TABLE)
+    RAW_SID_RUN0, RAW_SID_RUN1, RAW_SID_RUN2 = raw_sids[0], raw_sids[1], raw_sids[2]
+    RAW_SID_COWER0 = raw_sids[3]
+    RAW_SID_HANDSUP0 = raw_sids[5]
 
     # 3. Assemble Stage 1 boss post-push AI & sprite selector hook
     #    Called via JSR from $0305A4 (returns to $0305C4 with d0=raw_sid, d1=x, d2=y).

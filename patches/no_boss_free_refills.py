@@ -12,7 +12,7 @@ Vanilla behavior:
 
 Patched behavior:
   1. Hooks `$02FDBA..$02FDCC` (18 bytes) to gate the boss-defeat `+1` life on the
-     in-game Options Menu setting `EARN LIVES: OFF | ON` (`$FF002C`, default `0 = OFF`):
+     in-game Options Menu setting `EARN LIVES: ON | OFF` (`$FF002C`, default `1 = ON`):
      - When `OFF` (`$FF002C == 0`): `$02FDAA` still awards Stage 4+ nukes (`$02FDB4`) and
        refills VMAX car health (`$02FDCC`), but does not grant an extra life.
      - When `ON` (`$FF002C != 0`) and `$FF2628 < 98`: increments `$FF2628` by 1 (allowing
@@ -44,13 +44,13 @@ from tools.rom_lib import RomImage
 
 NAME = "Boss Defeat Life Option, 6+ Yellow Pip & No Spawn Heal"
 DESCRIPTION = (
-    "Gates boss-defeat +1 life on the Options Menu (Earn Lives: Off | On, default Off), "
+    "Gates boss-defeat +1 life on the Options Menu (Earn Lives: On | Off, default On), "
     "adds 'EXTRA LIFE EARNED' to the boss defeat message when awarded, turns the rightmost "
     "life pip yellow at 6+ lives, and removes the silent full-health refill on boss spawn."
 )
 
 # Runtime option word in unused low RAM (set by options_menu.py)
-RAM_OPT_EARN_LIVES = 0x00FF002C  # word: 0=Off (default), 1=On
+RAM_OPT_EARN_LIVES = 0x00FF002C  # word: 0=Off, 1=On (default)
 
 # Cap strictly below $63 (99), which vanilla uses as the $FF25CE dirty-redraw sentinel at $02AEB6
 MAX_EARNED_LIVES = 98

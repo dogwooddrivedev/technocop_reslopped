@@ -293,6 +293,7 @@ def build_mame_jobs() -> list[dict]:
     jobs.append(dict(job_id="t6_3_gameover_starfield_restart", tier="tier6", qa_test="t6_gameover_starfield_restart", max_frames=6500, timeout_s=130))
     jobs.append(dict(job_id="t6_4_stage11_ending", tier="tier6", qa_test="t6_stage11_ending", max_frames=8500, timeout_s=150))
     jobs.append(dict(job_id="t6_5_earn_lives_on", tier="tier6", qa_test="t6_earn_lives_on", max_frames=6000, timeout_s=120))
+    jobs.append(dict(job_id="t6_6_stage2_boss_anim", tier="tier6", qa_test="t6_stage2_boss_anim", max_frames=4500, timeout_s=90))
 
     return jobs
 

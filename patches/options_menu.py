@@ -7,7 +7,7 @@ quick selection of:
   - > START (default cursor row — pressing Start twice launches immediately)
   - TIME LIMITS: ADJUSTED | ORIGINAL | OFF
   - GUN RELOAD:  AUTOMATIC | NONE
-  - EARN LIVES:  OFF | ON
+  - EARN LIVES:  ON | OFF (default ON)
   - LEVEL:       < 1D > .. < 11F > (#D = driving stage, #F = on-foot stage)
 
 How it works:
@@ -57,13 +57,13 @@ NAME = "Title Screen Options Overlay"
 DESCRIPTION = (
     "Opens a compact arcade-styled options overlay on title Start press to configure "
     "Time Limits (Adjusted / Original / Off), Gun Reload (Automatic / None), "
-    "Earn Lives (Off / On), and Level Select (1D..11F)."
+    "Earn Lives (On / Off), and Level Select (1D..11F)."
 )
 
 # Runtime option words in unused low RAM ($FF002C..$FF002D, $FF0068..$FF006B, $FF0070..$FF0071)
 RAM_OPT_TIME_LIMIT = 0x00FF0068   # word: 0=Adjusted, 1=Original, 2=Off
 RAM_OPT_RELOAD_MODE = 0x00FF006A  # word: 0=Automatic, 1=None
-RAM_OPT_EARN_LIVES = 0x00FF002C   # word: 0=Off (default), 1=On
+RAM_OPT_EARN_LIVES = 0x00FF002C   # word: 0=Off, 1=On (default)
 RAM_OPT_START_LEVEL = 0x00FF0070  # word: 0..21 (stage = (val>>1)+1, onfoot = val&1)
 
 NUM_LEVEL_CHOICES = 22            # 11 stages x (D, F): 1D, 1F, 2D, 2F, ..., 11D, 11F
@@ -476,14 +476,14 @@ def _build_overlay_assets(rom: RomImage) -> tuple[bytes, dict[str, bytes]]:
 
     # Row +8: EARN LIVES
     # Half-tile slots (0..43):
-    #   > @ 3 | "EARN LIVES" @ 4..13 | "OFF" @ 18..20 | "ON" @ 24..25
+    #   > @ 3 | "EARN LIVES" @ 4..13 | "ON" @ 18..19 | "OFF" @ 24..26
     rows_lives = b"".join([
         _make_text_row(
             atlas,
             [
                 (4, "EARN LIVES", False),
-                (18, "OFF", opt == 0),
-                (24, "ON", opt == 1),
+                (18, "ON", opt == 1),
+                (24, "OFF", opt == 0),
             ],
             cursor=bool(cur),
         )
@@ -492,8 +492,8 @@ def _build_overlay_assets(rom: RomImage) -> tuple[bytes, dict[str, bytes]]:
     ])
 
     rows_lives_ul = b"".join([
-        _make_underline_row(atlas, 18, 3),
-        _make_underline_row(atlas, 24, 2),
+        _make_underline_row(atlas, 24, 3),  # opt == 0 (OFF)
+        _make_underline_row(atlas, 18, 2),  # opt == 1 (ON)
     ])
 
     # Row +10: LEVEL (< 1D > .. < 11F >, #D = driving, #F = on-foot)
@@ -617,10 +617,10 @@ def apply(rom: RomImage) -> None:
     overlay_cave = rom.alloc_asm(f"""
         movem.l d0-d4/a0-a1, -(sp)
 
-        /* Initialize options to defaults (Adjusted, Automatic, Earn Lives Off, 1D) and reset cursor to > START */
+        /* Initialize options to defaults (Adjusted, Automatic, Earn Lives On, 1D) and reset cursor to > START */
         clr.w   0x{RAM_OPT_TIME_LIMIT:08X}.l
         clr.w   0x{RAM_OPT_RELOAD_MODE:08X}.l
-        clr.w   0x{RAM_OPT_EARN_LIVES:08X}.l
+        move.w  #1, 0x{RAM_OPT_EARN_LIVES:08X}.l
         clr.w   0x{RAM_OPT_START_LEVEL:08X}.l
         clr.w   0x{RAM_MENU_CURSOR:08X}.l
         move.w  0x00FF161A.l, d0

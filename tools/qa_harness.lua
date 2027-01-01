@@ -359,13 +359,14 @@ local function launch_via_options(time_mode, reload_mode, level_idx, earn_lives)
             if g > 10 then fail("Failed to set opt_reload_mode=" .. reload_mode); return end
         end
     end
-    if earn_lives and earn_lives ~= 0 then
+    local target_lives = (earn_lives == nil) and 1 or earn_lives
+    if r16(0xFF002C) ~= target_lives then
         move_menu_cursor(3)
         local g = 0
-        while r16(0xFF002C) ~= earn_lives do
+        while r16(0xFF002C) ~= target_lives do
             tap("P1 Right", 3, 3)
             g = g + 1
-            if g > 10 then fail("Failed to set opt_earn_lives=" .. earn_lives); return end
+            if g > 10 then fail("Failed to set opt_earn_lives=" .. target_lives); return end
         end
     end
     if level_idx and level_idx ~= 0 then
@@ -768,13 +769,14 @@ tests.t2_title_options = function()
     tap("P1 Left", 3, 3)
     if r16(0xFF006A) ~= 0 then fail("GUN RELOAD toggle 1->0 failed"); return end
 
-    -- Cycle EARN LIVES (row 3): default 0 (Off) -> 1 (On) -> 0 (Off)
+    -- Cycle EARN LIVES (row 3): default 1 (On) -> 0 (Off) -> 1 (On)
     move_menu_cursor(3)
-    if r16(0xFF002C) ~= 0 then fail("EARN LIVES default not 0: " .. r16(0xFF002C)); return end
+    if r16(0xFF002C) ~= 1 then fail("EARN LIVES default not 1: " .. r16(0xFF002C)); return end
+    snap("options_earn_lives_default_on")
     tap("P1 Right", 3, 3)
-    if r16(0xFF002C) ~= 1 then fail("EARN LIVES toggle 0->1 failed"); return end
-    tap("P1 Left", 3, 3)
     if r16(0xFF002C) ~= 0 then fail("EARN LIVES toggle 1->0 failed"); return end
+    tap("P1 Left", 3, 3)
+    if r16(0xFF002C) ~= 1 then fail("EARN LIVES toggle 0->1 failed"); return end
 
     -- Launch 1D cleanly
     move_menu_cursor(0)
@@ -1440,7 +1442,7 @@ end
 tests.t4_onfoot_reload_none = function()
     boot_to_title(8)
     open_options_menu()
-    launch_via_options(0, 1, 1) -- 1F, Adjusted, GUN RELOAD: NONE
+    launch_via_options(0, 1, 1, 0) -- 1F, Reload=None, Earn Lives=OFF (tests no-extra-life path), Adjusted, GUN RELOAD: NONE
     wait_onfoot_ready()
     if r16(0xFF006A) ~= 1 then fail("opt_reload_mode not 1!"); return end
 
@@ -1458,7 +1460,7 @@ end
 tests.t4_duck_throws_damage_bugfixes = function()
     boot_to_title(8)
     open_options_menu()
-    launch_via_options(0, 1, 1) -- 1F, no reload so we can test cleanly
+    launch_via_options(0, 1, 1, 0) -- 1F, Reload=None, Earn Lives=OFF (tests no-extra-life path), no reload so we can test cleanly
     wait_onfoot_ready()
 
     -- 1. Check symmetric Magnum bullet speed (+32 Right vs -32 Left) in $FF2894/$FF2654
@@ -1810,7 +1812,7 @@ end
 tests.t5_stock_bugfixes_stress = function()
     boot_to_title(8)
     open_options_menu()
-    launch_via_options(0, 1, 1) -- 1F
+    launch_via_options(0, 1, 1, 0) -- 1F, Reload=None, Earn Lives=OFF (tests no-extra-life path)
     wait_onfoot_ready()
 
     -- Test FIX_DEATH_GUARD + FIX_RESPAWN_STATE:
@@ -1873,7 +1875,7 @@ end
 tests.t6_stage1_boss_and_stage2 = function()
     boot_to_title(8)
     open_options_menu()
-    launch_via_options(0, 1, 1) -- 1F
+    launch_via_options(0, 1, 1, 0) -- 1F, Reload=None, Earn Lives=OFF (tests no-extra-life path)
     wait_onfoot_ready()
     if not walk_into_building(1600) then return end
 
@@ -2246,7 +2248,7 @@ end
 tests.t6_gameover_starfield_restart = function()
     boot_to_title(8)
     open_options_menu()
-    launch_via_options(0, 1, 1) -- 1F
+    launch_via_options(0, 1, 1, 0) -- 1F, Reload=None, Earn Lives=OFF (tests no-extra-life path)
     wait_onfoot_ready()
     if not walk_into_building(1600) then return end
 
@@ -2360,7 +2362,7 @@ tests.t6_earn_lives_on = function()
 
     boot_to_title(8)
     open_options_menu()
-    launch_via_options(0, 1, 1, 1) -- Stage 1F, Reload=None, Earn Lives=ON
+    launch_via_options(0, 1, 1) -- Stage 1F, Reload=None, Earn Lives=ON (default!)
     wait_onfoot_ready()
     if r16(0xFF002C) ~= 1 then
         fail("Expected opt_earn_lives ($FF002C) == 1, got " .. r16(0xFF002C))
@@ -2511,6 +2513,161 @@ tests.t6_earn_lives_on = function()
     end
 
     pass(string.format("EARN LIVES=ON awarded 5->6 (yellow pip $86F8), 'EXTRA LIFE EARNED' banner (0x%06X), & all pip transitions OK", banner_ptr))
+end
+
+-- T6.6: Stage 2 Boss (Magician) Pre-Poof Arm-Lift Animation & Always-Face-Player
+tests.t6_stage2_boss_anim = function()
+    local function keep_alive()
+        if r16(0xFF25AE) < 0x50 then w16(0xFF25AE, 0x90) end
+    end
+
+    boot_to_title(8)
+    open_options_menu()
+    launch_via_options(0, 1, 3) -- Stage 2F (level_idx = 3), Reload=None
+    wait_onfoot_ready()
+    if not walk_into_building(1600) then return end
+
+    -- Locate boss spawn tile (word >> 9 == 0x77 or 0x63) in $FF405A, and place a boss spawn
+    -- trigger right ahead on floor 0 (cur_row + 4, col 15 -> scanned by $02B2E4/$02BDF2) so
+    -- we test the real $02B582 spawner & $03066E Stage 2 boss routine deterministically.
+    local cur_ptr = r32(0xFF2558)
+    local cur_row = math.floor((cur_ptr - 0xFF405A) / 0xA0)
+    for _, dr in ipairs({ 2, 3 }) do
+        local trig_addr = 0xFF405A + (cur_row + dr) * 0xA0 + 13 * 2
+        local orig_w = r16(trig_addr)
+        w16(trig_addr, (orig_w & 0x01FF) | (0x63 << 9))
+    end
+
+    local boss_slot = nil
+    for tick = 1, 600 do
+        clear_buttons()
+        keep_alive()
+        if r16(0xFF1798) ~= 0 then
+            for s = 0, 9 do
+                if r16(0xFF28A8 + s * 2) ~= 0 and r8(0xFF2A1C + s * 0x32 + 0x0E) >= 0x14 then
+                    boss_slot = 0xFF2A1C + s * 0x32
+                    break
+                end
+            end
+            if boss_slot then break end
+        end
+        hold("P1 Right")
+        if (tick % 14) < 4 then hold("P1 B") end
+        coroutine.yield()
+    end
+    if not boss_slot then fail("Did not spawn Stage 2 boss!"); return end
+
+    -- Clear VRAM sprite cache entries for Stage 2 boss right/left body & custom arms ($015E and $0196..$019B)
+    -- so we can prove which exact sprites get rendered as Technocop stands left vs right of the boss!
+    local SID_BODY_R = 0x015E
+    local SID_BODY_L = 0x0196
+    local SID_ARM_MID_R = 0x0198
+    local SID_ARM_MID_L = 0x0199
+    local SID_ARM_HIGH_R = 0x019A
+    local SID_ARM_HIGH_L = 0x019B
+
+    local saw_pose0, saw_pose1, saw_pose2 = false, false, false
+    local saw_tp, saw_reappear_pose0 = false, false
+    local saw_face_left, saw_face_right = false, false
+    local saw_high_l, saw_high_r = false, false
+    local snapped_down_l, snapped_high_l, snapped_smoke = false, false, false
+    local snapped_down_r, snapped_high_r = false, false
+    local init_tp = r8(boss_slot + 0x2F)
+
+    -- Keep boss from escaping on 3rd teleport by resetting $2F(a1) to 1 after observing reappear,
+    -- while walking to his left first, then to his right!
+    local want_right_side = false
+    for tick = 1, 1400 do
+        clear_buttons()
+        keep_alive()
+        local cyc = r8(boss_slot + 0x19)
+        local pose = r16(boss_slot + 0x30)
+        local tp = r8(boss_slot + 0x2F)
+        if tp > init_tp then saw_tp = true end
+
+        -- Compute boss screen X from map ptr + $14(a1) relative to $FF2558 - $FF256A
+        local b_ptr = r32(boss_slot)
+        local m_ptr = r32(0xFF2558)
+        local col_diff = math.floor(((b_ptr - m_ptr) % 0xA0) / 2)
+        if col_diff > 40 then col_diff = col_diff - 80 end
+        local boss_sx = col_diff * 32 + s16(r16(boss_slot + 0x14)) - r16(0xFF256A)
+        local px = r16(0xFF1764)
+
+        if cyc >= 0x0C and cyc < 0x24 and pose == 0 then
+            saw_pose0 = true
+            if saw_tp then saw_reappear_pose0 = true end
+        elseif cyc >= 0x24 and cyc < 0x26 and pose == 1 then
+            saw_pose1 = true
+        elseif cyc >= 0x26 and cyc < 0x2E and pose == 2 then
+            saw_pose2 = true
+        end
+
+        -- Verify cached sprite IDs for facing left vs facing right
+        if cyc >= 0x0C and cyc < 0x34 then
+            if px < boss_sx + 6 then
+                if r16(0xFF0DD2 + SID_BODY_L * 2) ~= 0 then saw_face_left = true end
+                if r16(0xFF0DD2 + SID_ARM_HIGH_L * 2) ~= 0 then saw_high_l = true end
+                if pose == 0 and cyc >= 0x1E and not snapped_down_l then
+                    snap("boss2_down_face_left")
+                    snapped_down_l = true
+                elseif pose == 2 and cyc >= 0x28 and cyc < 0x2E and not snapped_high_l then
+                    snap("boss2_high_face_left")
+                    snapped_high_l = true
+                elseif cyc >= 0x2F and cyc <= 0x32 and not snapped_smoke then
+                    snap("boss2_smoke_poof")
+                    snapped_smoke = true
+                end
+            else
+                if r16(0xFF0DD2 + SID_BODY_R * 2) ~= 0 then saw_face_right = true end
+                if r16(0xFF0DD2 + SID_ARM_HIGH_R * 2) ~= 0 then saw_high_r = true end
+                if pose == 0 and cyc >= 0x1E and not snapped_down_r then
+                    snap("boss2_down_face_right")
+                    snapped_down_r = true
+                elseif pose == 2 and cyc >= 0x28 and cyc < 0x2E and not snapped_high_r then
+                    snap("boss2_high_face_right")
+                    snapped_high_r = true
+                end
+            end
+        end
+
+        -- Once we've verified left-facing + all poses, walk to the boss's right side to verify right-facing!
+        if snapped_high_l and not want_right_side then
+            want_right_side = true
+        end
+        if tp >= 2 and not (saw_face_left and saw_face_right and saw_reappear_pose0) then
+            mem:write_u8(boss_slot + 0x2F, 1) -- prevent early escape while testing both facings
+        end
+
+        if want_right_side then
+            if px < boss_sx + 48 then hold("P1 Right") end
+        else
+            if px > boss_sx - 64 then hold("P1 Left") end
+        end
+
+        if saw_pose0 and saw_pose1 and saw_pose2 and saw_reappear_pose0 and saw_face_left and saw_face_right
+            and snapped_down_l and snapped_high_l and snapped_down_r and snapped_high_r then
+            break
+        end
+        coroutine.yield()
+    end
+
+    if not (saw_pose0 and saw_pose1 and saw_pose2 and saw_reappear_pose0) then
+        fail(string.format("Stage 2 boss arm anim incomplete: p0=%s p1=%s p2=%s reappear_p0=%s",
+            tostring(saw_pose0), tostring(saw_pose1), tostring(saw_pose2), tostring(saw_reappear_pose0)))
+        return
+    end
+    if not (saw_face_left and saw_face_right) then
+        fail(string.format("Stage 2 boss always-face-player incomplete: left=%s right=%s",
+            tostring(saw_face_left), tostring(saw_face_right)))
+        return
+    end
+    if not (saw_high_l and saw_high_r) then
+        fail(string.format("Stage 2 boss custom raised-arm sprites not both rendered! high_l=%s high_r=%s",
+            tostring(saw_high_l), tostring(saw_high_r)))
+        return
+    end
+
+    pass("Stage 2 boss arm-lift animation (down->mid->high->smoke->reappear down) & always-face-player (L+R) OK")
 end
 
 -- ===========================================================================
